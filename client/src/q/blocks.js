@@ -1,6 +1,6 @@
 // Content blocks: markdown, project files (drawn by kind, the way the file view draws them), code, diffs, diagrams,
 // pictures, sandboxed HTML mockups and links. Heavy blocks (files, diagrams, mockups) draw when they scroll into view.
-import { api, baseOf, esc, extOf, parentOf, rawUrl } from '../util.js';
+import { api, baseOf, esc, extOf, parentOf, rawUrl, store } from '../util.js';
 import { state } from '../state.js';
 import { codeBlockHtml, renderMarkdown, upgradeCode } from '../markdown.js';
 import { drawInto } from '../mermaid.js';
@@ -43,6 +43,8 @@ export function renderBlocks(container, blocks) {
 }
 
 export function block(b) {
+  // a file draws its own header, which folds it (collapsed: true starts it folded)
+  if (b.kind === 'file') return fileBlock(b.file, b.lines, b.title, b.collapsed);
   const body = inner(b);
   if (b.collapsed) {
     const d = document.createElement('details');
@@ -167,21 +169,37 @@ export function diffBlock(text, title) {
   return wrap;
 }
 
-/** A project file, drawn by kind. */
-export function fileBlock(path, lines, title) {
+/** A project file, drawn by kind, under a header that folds it away (remembered per file) or opens it full size. */
+export function fileBlock(path, lines, title, collapsed = false) {
   const ext = extOf(path);
+  const key = 'fold:' + path + (lines ? ':' + lines : '');
+  const saved = store(key);
+  let folded = saved === null ? !!collapsed : saved === '1';
   const box = document.createElement('div');
   box.className = 'blk-file';
-  const head = document.createElement('button');
-  head.className = 'file-head';
-  head.type = 'button';
-  head.innerHTML = `${icon(IMAGE.has(ext) ? 'image' : 'file', 16)}<span class="fp">${esc(title || path)}${lines ? `<span class="fl">:${esc(lines)}</span>` : ''}</span>${icon('external', 14)}`;
-  head.title = 'Open full size';
-  head.onclick = () => openFile(path, lines);
+  const head = document.createElement('div');
+  head.className = 'blk-head';
+  head.innerHTML =
+    `<button type="button" class="file-fold">${icon('chevron-right', 16)}${icon(IMAGE.has(ext) ? 'image' : 'file', 16)}<span class="fp">${esc(title || path)}${lines ? `<span class="fl">:${esc(lines)}</span>` : ''}</span></button>` +
+    `<button type="button" class="file-open" title="Open full size" aria-label="Open full size">${icon('external', 14)}</button>`;
+  const fold = head.querySelector('.file-fold');
   const body = document.createElement('div');
   body.className = 'file-body';
   body.innerHTML = '<div class="skeleton" style="height:64px"></div>';
+  const show = () => {
+    box.classList.toggle('folded', folded);
+    fold.setAttribute('aria-expanded', String(!folded));
+    fold.title = folded ? 'Show the file' : 'Fold the file away';
+  };
+  fold.onclick = () => {
+    folded = !folded;
+    store(key, folded === !!collapsed ? null : folded ? '1' : '0');
+    show();
+  };
+  head.querySelector('.file-open').onclick = () => openFile(path, lines);
+  show();
   box.append(head, body);
+  // a folded file is hidden, so it draws the first time it's unfolded and scrolls into view
   lazy(body, () => drawFile(body, path, lines));
   return box;
 }

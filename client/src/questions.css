@@ -1385,14 +1385,10 @@ details.blk[open] {
   min-width: 0;
   background: var(--surface);
 }
-.file-head {
+.blk-head {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
   width: 100%;
-  min-height: 36px;
-  padding: 0 12px;
-  border: 0;
   border-bottom: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text-dim);
@@ -1400,7 +1396,43 @@ details.blk[open] {
   font-size: var(--text-xs);
   text-align: left;
 }
-.file-head .fp {
+.blk-head > button {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 36px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.file-fold {
+  flex: 1;
+  min-width: 0;
+  padding: 0 4px 0 12px;
+  text-align: left;
+}
+.file-open {
+  padding: 0 12px;
+}
+.blk-head > button:hover {
+  color: var(--text);
+}
+.file-fold > .i:first-child {
+  transform: rotate(90deg);
+  transition: transform var(--fast);
+}
+.blk-file.folded .file-fold > .i:first-child {
+  transform: none;
+}
+.blk-file.folded .blk-head {
+  border-bottom: 0;
+}
+.blk-file.folded .file-body {
+  display: none;
+}
+.blk-head .fp {
   flex: 1;
   min-width: 0;
   overflow: hidden;

@@ -137,3 +137,12 @@ Built (`client/src/selcomment.js`, one resolver per page): selecting text shows 
 - Files: a note on the open file with its lines when in code (`quote` = the selection, `selected: true`).
 - Notes (in a file or on the Notes page): a reply quoting the selection.
 - The agent sees `selected text: "…"` (reviews, notes) and `owner selected: "…"` (questions) in news.
+
+## Decisions: fold attached files (Phil, 2026-12-01)
+
+Phil's request: "Update hit loop so that if a question is posted and a file is attached, that I can collapse the file
+because it's attaching massive files that I have to scroll past, and then publish the changes."
+
+Built (`client/src/q/blocks.js` `fileBlock`): a file block's header is a fold toggle (chevron, icon, name); a separate
+button on the right opens it full size. `collapsed: true` starts it folded; the owner's choice is remembered per file
+(and lines) in the browser and wins over `collapsed`. A folded file isn't fetched until it's unfolded.
