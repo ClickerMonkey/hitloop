@@ -149,6 +149,15 @@ const ctx = {
     afterChange(qid, { redraw: !opts.quiet });
     return r.answer;
   },
+  /** a secret goes to its own endpoint: the hub writes it into the question's file and answers with a receipt */
+  async saveSecret(qid, value) {
+    const r = await api(`api/q/${encodeURIComponent(view.setId)}/secret`, { method: 'POST', json: { id: qid, value } });
+    view.data.answers.answers[qid] = r.answer;
+    view.data.answers.seq = Math.max(view.data.answers.seq, r.answer.seq);
+    afterChange(qid, { redraw: true });
+    return r.answer;
+  },
+  secretProblem: (qid) => view?.data.secretProblems?.[qid] || '',
   async clear(qid) {
     await api(`api/q/${encodeURIComponent(view.setId)}/answer`, { method: 'POST', json: { id: qid, clear: true } });
     delete view.data.answers.answers[qid];

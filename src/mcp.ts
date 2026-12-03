@@ -19,6 +19,7 @@ export const INSTRUCTIONS = `hitl (Human In The Loop) puts things in front of th
 - you have more than about 4 questions, or questions that need thought or pictures: add_questions (one set per topic), each with options, one recommended, and why it matters; mark the ones you can't go on without as blocking.
 - you want the user to look at or review something: show (mode "review" asks a verdict per item; "show" is just to look). Items can be project files (whole, lines, or changes since a git revision), raw code/text/markdown/JSON, diffs, pictures (with a before for before/after), diagrams, HTML mockups, links. Each call makes its own review: it never replaces another's.
 - you need a yes or no before doing something (a deploy, deleting data, spending money): approve. It waits, then tells you approved or refused.
+- you need an API key, token or password: never ask in chat; add_questions with type "secret" and secret {file, name} (a gitignored env file in the project). The hub writes the value into that file; you only see that it arrived and its length.
 - you want to tell the user something that needs no answer form (it's done, you're stuck, a heads-up), on a file or lines or nothing in particular: send_message. It reaches their phone; their replies come back in news.
 Then give the user the link from the result (get_link gives it again). Keep working on what doesn't depend on the answer. To wait, prefer running \`npx hitloop wait --any\` (or \`--done <id>\`) in the background: it exits, and wakes you, when the user has said something. The wait tool blocks for at most a few minutes.
 Read only what's new with news: answers, verdicts, comments on lines and marked picture areas, and notes the user wrote on files (or anywhere). Apply them, then ack (answers and verdicts) or resolve (comments and notes) with a short note the user sees. Put the user's words into docs word for word. decisions searches what they decided before: check it before asking again.
@@ -328,7 +329,7 @@ const tools: Tool[] = [
   {
     name: 'add_questions',
     description:
-      'Add questions to a set (the set and section are made if needed). Returns the ids, any problems, and the link to send the user. Questions are validated: a bad one is rejected with the reason.',
+      'Add questions to a set (the set and section are made if needed). Returns the ids, any problems, and the link to send the user. Questions are validated: a bad one is rejected with the reason. To get an API key, token or password from the user, use type "secret" with secret {file, name} (never ask for one in a text question or chat): the hub writes NAME=value straight into that file, which must be inside the project, named .env, .env.*, *.env or .secrets*, and ignored by git; you only see a receipt like "RESEND_API_KEY received (36 characters)".',
     inputSchema: {
       type: 'object',
       required: ['set', 'questions'],

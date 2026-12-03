@@ -8,14 +8,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { StoreError, ensureReadme, stripBom, withLock, writeAtomic } from '../hub/atomic.js';
 export { StoreError };
+import { checkSecretTarget, receipt, writeSecretFile } from './secret.js';
 import {
   SET_ID,
+  allQuestions,
   answersMarkdown,
   checkAnswer,
   emptyAnswers,
   normalise,
   questionById,
   recommendedAnswer,
+  secretValueProblem,
   summarise,
   type Answer,
   type AnswerFile,
@@ -182,6 +185,45 @@ export class Questions {
     });
   }
 
+  /**
+   * The owner sent a secret: the hub writes NAME=value into the question's file (checked again first) and keeps only a
+   * receipt. The value is in no file hitl writes, no error message and nothing returned.
+   */
+  answerSecret(id: string, qid: string, value: unknown): Answer {
+    const l = this.mustLoad(id);
+    const q = questionById(l.set, qid);
+    if (!q) throw new StoreError(`No question "${qid}" in "${id}"`);
+    if (q.type !== 'secret' || !q.secret) throw new StoreError(`"${qid}" isn't a secret question`);
+    const target = q.secret;
+    const problem = secretValueProblem(target, value);
+    if (problem) throw new StoreError(problem);
+    const v = value as string;
+    const abs = checkSecretTarget(this.root, target);
+    fs.mkdirSync(path.dirname(abs), { recursive: true });
+    withLock(abs, () => writeSecretFile(abs, target.name, v));
+    const kept = receipt(target, v);
+    return this.mutateAnswers(id, (af) => {
+      const a: Answer = { status: 'answered', secret: kept, rev: q.rev, at: new Date().toISOString(), seq: ++af.seq };
+      af.answers[qid] = a;
+      return a;
+    });
+  }
+
+  /** Each secret question whose target is refused, and why (for the page, so it doesn't ask for a value it can't keep). */
+  secretProblems(id: string): Record<string, string> {
+    const l = this.load(id);
+    const out: Record<string, string> = {};
+    for (const q of l ? allQuestions(l.set) : []) {
+      if (q.type !== 'secret' || !q.secret) continue;
+      try {
+        checkSecretTarget(this.root, q.secret);
+      } catch (e) {
+        out[q.id] = e instanceof Error ? e.message : String(e);
+      }
+    }
+    return out;
+  }
+
   clear(id: string, qid: string): void {
     this.mutateAnswers(id, (af) => {
       if (af.answers[qid]) {
@@ -262,11 +304,25 @@ export class Questions {
         }
       } else if (opts.create) raw = { $schema: SCHEMA_URL, title: id, created: new Date().toISOString(), sections: [] };
       else throw new StoreError(`No set "${id}"`);
-      const before = normalise(id, raw).errors.length;
+      const prior = normalise(id, raw);
+      const before = prior.errors.length;
       const result = fn(raw);
       raw.updated = new Date().toISOString();
       const n = normalise(id, raw);
       if (n.errors.length > before && !opts.force) throw new StoreError('That would make the set invalid:\n' + n.errors.map((e) => '  ' + e).join('\n'));
+      // a secret question that is new or points somewhere new: its file must be one hitl may write
+      if (!opts.force) {
+        const key = (t: { file: string; name: string }) => `${t.file}\n${t.name}`;
+        const had = new Map(allQuestions(prior.set).flatMap((q) => (q.secret ? [[q.id, key(q.secret)] as const] : [])));
+        for (const q of allQuestions(n.set)) {
+          if (!q.secret || had.get(q.id) === key(q.secret)) continue;
+          try {
+            checkSecretTarget(this.root, q.secret);
+          } catch (e) {
+            throw new StoreError(`question "${q.id}": ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+      }
       writeAtomic(file, JSON.stringify(raw, null, 2) + '\n');
       this.cache.delete(id);
       return { result, normalised: n };
@@ -420,7 +476,7 @@ function slugOf(s: string): string {
 }
 
 function same(a: Answer, b: Answer): boolean {
-  const pick = (x: Answer) => JSON.stringify([x.status, x.picked ?? [], x.other ?? '', x.text ?? '', x.number ?? null, x.order ?? [], x.note ?? '']);
+  const pick = (x: Answer) => JSON.stringify([x.status, x.picked ?? [], x.other ?? '', x.text ?? '', x.number ?? null, x.order ?? [], x.note ?? '', x.secret?.fingerprint ?? '']);
   return pick(a) === pick(b);
 }
 

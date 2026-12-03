@@ -3,7 +3,7 @@
 import { esc, debounce, ago } from '../util.js';
 import { icon } from '../icons.js';
 import { md, renderBlocks, block } from './blocks.js';
-import { isStale, recommendationText } from '../../../src/q/model.ts';
+import { isStale, recommendationText, secretValueProblem, SECRET_MAX } from '../../../src/q/model.ts';
 
 const STATUS_TEXT = { answered: 'Answered', delegated: 'You decide', skipped: 'Skipped', later: 'Later' };
 
@@ -11,7 +11,9 @@ const STATUS_TEXT = { answered: 'Answered', delegated: 'You decide', skipped: 'S
  * ctx: {
  *   answer(qid), thread(qid), save(qid, input) → Promise<answer>, clear(qid), message(qid, body), keep(qid),
  *   picked(qid) after a pick that can move on (cards), why(qid) → why a hidden question is hidden, readOnly,
- *   unseen(qid) → agent messages not seen yet, seen(qid)
+ *   unseen(qid) → agent messages not seen yet, seen(qid),
+ *   saveSecret(qid, value) → Promise<answer> (the hub writes it to the question's file), secretProblem(qid) → why its
+ *   file is refused, or ''
  * }
  */
 export function renderQuestion(q, ctx, opts = {}) {
@@ -70,7 +72,9 @@ export function draw(card, q, ctx, opts = {}) {
   if (stale) {
     card.insertAdjacentHTML(
       'beforeend',
-      `<div class="q-stale">${icon('warning', 16)}<span>This question changed after you answered it. Check your answer${ctx.readOnly ? '' : ', then keep it or change it'}.</span>${ctx.readOnly ? '' : '<button class="btn small" data-act="keep">Keep my answer</button>'}</div>`,
+      q.type === 'secret'
+        ? `<div class="q-stale">${icon('warning', 16)}<span>Where this goes changed after you sent it. Send it again.</span></div>`
+        : `<div class="q-stale">${icon('warning', 16)}<span>This question changed after you answered it. Check your answer${ctx.readOnly ? '' : ', then keep it or change it'}.</span>${ctx.readOnly ? '' : '<button class="btn small" data-act="keep">Keep my answer</button>'}</div>`,
     );
   }
   const input = document.createElement('div');
@@ -108,9 +112,9 @@ export function draw(card, q, ctx, opts = {}) {
   const tool = (act, ic, text, title, extra = '') => `<button class="act-btn" data-act="${act}" title="${esc(title)}" ${act === 'thread' ? '' : off}>${icon(ic, 16)}<span>${text}</span>${extra}</button>`;
   const rec = recommendationText(q);
   acts.innerHTML = [
-    `<div class="quick" role="group" aria-label="Instead of answering">${seg('delegated', 'sparkles', 'You decide', rec ? `Go with the recommendation: ${rec}` : 'Let the agent choose')}${seg('later', 'clock', 'Later', 'Come back to it')}${seg('skipped', 'x', 'Skip', "Doesn't matter, or you don't know")}</div>`,
+    `<div class="quick" role="group" aria-label="Instead of answering">${q.type === 'secret' ? '' : seg('delegated', 'sparkles', 'You decide', rec ? `Go with the recommendation: ${rec}` : 'Let the agent choose')}${seg('later', 'clock', 'Later', 'Come back to it')}${seg('skipped', 'x', 'Skip', "Doesn't matter, or you don't know")}</div>`,
     '<span class="saved" aria-live="polite"></span>',
-    `<span class="acts-more">${q.allowNote && !hasNote ? tool('note', 'pen', 'Note', 'Add a note for the agent') : ''}${tool('thread', 'chat', 'Discuss', 'Ask why, or explain', `${thread.length ? `<span class="n">${thread.length}</span>` : ''}${unseen ? '<span class="dot" title="New reply"></span>' : ''}`)}${a && !disabled ? tool('clear', 'undo', 'Clear', 'Clear the answer') : ''}</span>`,
+    `<span class="acts-more">${q.allowNote && !hasNote ? tool('note', 'pen', 'Note', 'Add a note for the agent') : ''}${tool('thread', 'chat', 'Discuss', 'Ask why, or explain', `${thread.length ? `<span class="n">${thread.length}</span>` : ''}${unseen ? '<span class="dot" title="New reply"></span>' : ''}`)}${a && !disabled && !(q.type === 'secret' && a.status === 'answered') ? tool('clear', 'undo', 'Clear', 'Clear the answer') : ''}</span>`,
   ].join('');
   card.append(acts);
 
@@ -356,6 +360,8 @@ function inputFor(q, a, el, ctx, disabled) {
       });
       return;
     }
+    case 'secret':
+      return secretInput(q, answered, el, ctx, disabled);
     case 'rank': {
       const order = answered?.order?.length === q.options.length ? answered.order : Array.isArray(q.recommended) && q.recommended.length === q.options.length ? q.recommended : q.options.map((o) => o.id);
       const ol = document.createElement('ol');
@@ -397,6 +403,74 @@ function inputFor(q, a, el, ctx, disabled) {
       return;
     }
   }
+}
+
+// ── a secret: a masked one-line box; the value goes to the hub, which writes it into the file, and nowhere else ──
+
+function secretInput(q, answered, el, ctx, disabled) {
+  const t = q.secret || { file: '?', name: '?' };
+  const problem = ctx.secretProblem?.(q.id) || '';
+  const wrap = document.createElement('div');
+  wrap.className = 'secret';
+  wrap.innerHTML = `<div class="secret-target">${icon('key', 15)}<span><code>${esc(t.name)}</code> in <code class="secret-file">${esc(t.file)}</code></span></div>`;
+  el.append(wrap);
+  const got = answered?.secret;
+  const receipt = document.createElement('div');
+  receipt.className = 'secret-receipt';
+  if (got) {
+    const when = new Date(answered.at);
+    const date = when.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: when.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' });
+    receipt.innerHTML = `${icon('check', 15)}<span>Received ${esc(date)} · ${got.length} character${got.length === 1 ? '' : 's'}</span>${disabled || problem ? '' : '<button type="button" class="link-btn" data-replace>Replace</button>'}`;
+    wrap.append(receipt);
+  }
+  if (problem) {
+    wrap.insertAdjacentHTML('beforeend', `<p class="secret-bad">${icon('warning', 15)}<span>This can't be sent: ${esc(problem)}</span></p>`);
+    return;
+  }
+  // no <form> and no name: browsers don't offer to save it as a password
+  const box = document.createElement('div');
+  box.className = 'secret-box';
+  box.hidden = !!got;
+  box.innerHTML = `<div class="secret-field"><input type="password" class="secret-in" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="send" data-1p-ignore data-lpignore="true" data-bwignore aria-label="${esc(t.name)}" placeholder="${got ? 'Paste the new value' : 'Paste it here'}" ${disabled ? 'disabled' : ''} /><button type="button" class="icon-btn secret-eye" aria-label="Show" aria-pressed="false" title="Show" ${disabled ? 'disabled' : ''}>${icon('eye', 18)}</button></div><button type="button" class="btn primary secret-send" ${disabled ? 'disabled' : ''}>${icon('lock', 15)}<span>Send</span></button>`;
+  wrap.append(box);
+  wrap.insertAdjacentHTML(
+    'beforeend',
+    `<p class="secret-note">${icon('lock', 14)}<span>It goes straight into that file on the computer running hitl. hitl never stores it or shows it to the agent; the agent only sees that it arrived and how long it is.</span></p>`,
+  );
+  const inp = box.querySelector('input');
+  const eye = box.querySelector('.secret-eye');
+  const send = box.querySelector('.secret-send');
+  inp.maxLength = SECRET_MAX;
+  eye.onclick = () => {
+    const show = inp.type === 'password';
+    inp.type = show ? 'text' : 'password';
+    eye.innerHTML = icon(show ? 'eye-off' : 'eye', 18);
+    eye.setAttribute('aria-pressed', String(show));
+    eye.title = eye.ariaLabel = show ? 'Hide' : 'Show';
+    inp.focus();
+  };
+  const go = async () => {
+    // a pasted key often brings a space or a line break along: take them off the ends
+    const value = inp.value.replace(/^\s+|\s+$/g, '');
+    const bad = secretValueProblem(t, value);
+    if (bad) return flag(el.closest('.q-card'), bad, true);
+    send.disabled = inp.disabled = true;
+    flag(el.closest('.q-card'), 'Sending…');
+    try {
+      await ctx.saveSecret(q.id, value);
+      inp.value = '';
+    } catch (e) {
+      send.disabled = inp.disabled = false;
+      flag(el.closest('.q-card'), e.message, true);
+    }
+  };
+  send.onclick = go;
+  inp.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), go()));
+  receipt.querySelector('[data-replace]')?.addEventListener('click', (e) => {
+    box.hidden = false;
+    e.currentTarget.remove();
+    inp.focus();
+  });
 }
 
 // ── the thread ──

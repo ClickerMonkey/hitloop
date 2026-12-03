@@ -146,3 +146,23 @@ because it's attaching massive files that I have to scroll past, and then publis
 Built (`client/src/q/blocks.js` `fileBlock`): a file block's header is a fold toggle (chevron, icon, name); a separate
 button on the right opens it full size. `collapsed: true` starts it folded; the owner's choice is remembered per file
 (and lines) in the browser and wins over `collapsed`. A folded file isn't fetched until it's unfolded.
+
+## Decisions: secrets from the phone (Phil, 2026-12-02)
+
+Phil's need: give an agent API keys from his phone, securely, while away from the computer. The design he approved:
+
+- A question `type: "secret"` with `secret: { file, name }` (file relative to the project, e.g.
+  `fnloom-site/deploy/.secrets.env`, name e.g. `RESEND_API_KEY`), optional `minLength` / `pattern` hints (`^re_`).
+- The page: a masked one-line box (show/hide, paste-friendly, autocomplete off) and a note that the value goes straight
+  into that file and is never stored in hitl or shown to the agent.
+- The hub writes `NAME=value` (replaces a NAME line, else appends; other lines kept; a new file 0600; temp + rename).
+  The value is never in `.hitl/answers`, logs, news, the decision log, notifications, MCP/CLI output or git; the answer
+  keeps only a receipt (length, time, the first 8 hex characters of its SHA-256, for "same value?" checks only). Agents
+  see `RESEND_API_KEY received (36 characters)`.
+- Safety: the target is inside the project (no `..`, no absolute path, no symlink out), named like a secrets file
+  (`.env`, `.env.*`, `*.env`, `.secrets*`) and, in a git repository, ignored and not tracked; checked when the question
+  is made and again when the value is sent. The hub token is required; at most 8 KB; no line breaks.
+- Replace works ("Received <date> · replace"); clearing isn't needed.
+
+Built: `src/q/secret.ts` (target checks, the writer, the receipt), `Questions.answerSecret` and `secretProblems`,
+`POST p/<key>/api/q/<set>/secret`, the card in `client/src/q/question.js` (`secretInput`), `test/secrets.test.mjs`.

@@ -422,7 +422,7 @@ export class Workspace {
     if (!action && method === 'GET') {
       const l = qs.load(setId);
       if (!l) return json(res, 404, { error: `No question set "${setId}"` });
-      return json(res, 200, { set: l.set, errors: l.errors, warnings: l.warnings, answers: qs.answers(setId), summary: qs.summary(setId) });
+      return json(res, 200, { set: l.set, errors: l.errors, warnings: l.warnings, answers: qs.answers(setId), summary: qs.summary(setId), secretProblems: qs.secretProblems(setId) });
     }
     if (method !== 'POST') return json(res, 405, { error: 'POST' });
     const b = await body(req);
@@ -434,6 +434,11 @@ export class Workspace {
           return json(res, 200, { answer: null, summary: qs.summary(setId) });
         }
         const a = qs.answer(setId, qid, answerInput(b));
+        return json(res, 200, { answer: a, summary: qs.summary(setId) });
+      }
+      case '/secret': {
+        // the value goes into the question's env file and nowhere else; the reply is the receipt
+        const a = qs.answerSecret(setId, qid, b['value']);
         return json(res, 200, { answer: a, summary: qs.summary(setId) });
       }
       case '/accept': {

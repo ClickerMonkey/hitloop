@@ -62,6 +62,8 @@ For agents (and you), in a project folder (or -C <folder>):
                                                 ask yes or no; exits 0 approved, 1 refused or changes asked, 2 no answer yet
   hitl feedback <review> [--new|--all|--open] [--peek] [--json]
   hitl ask <set> --file <questions.json>        add questions to a set (or write .hitl/questions/<set>.json)
+                                                API keys and passwords: type "secret" with secret {file, name}; the
+                                                hub writes NAME=value into that gitignored env file, you see a receipt
   hitl show-set <set> [--full]                  a question set, one line per question
   hitl answers <set> [--new|--all|--unacked|--changed|--blocking|--open] [--ids a,b] [--peek] [--json]
   hitl notes [--new|--open|--all] [--peek]      notes the human wrote on files, lines, pictures
@@ -669,7 +671,8 @@ function validate(): void {
       } else {
         const n = isFile ? normaliseSet(id, JSON.parse(fs.readFileSync(t, 'utf8'))) : p.questions.load(id);
         if (!n) throw new Error('no such question set or review');
-        ({ errors, warnings } = n);
+        errors = [...n.errors, ...(isFile ? [] : Object.entries(p.questions.secretProblems(id)).map(([q, e]) => `question "${q}": ${e}`))];
+        warnings = n.warnings;
         what = `questions, ${n.set.sections.reduce((s, x) => s + x.questions.length, 0)} of them`;
       }
     } catch (e) {
@@ -891,6 +894,8 @@ or computer instead of asking in chat:
 - **Something to look at or review** (files, diffs, screenshots, mockups): \`show\` (mode "review" asks a verdict per
   item). Each call makes its own review.
 - **A yes or no before something risky** (deploy, delete, spend): \`approve\`; it waits for the answer.
+- **An API key, token or password**: never in chat; \`add_questions\` with \`type: "secret"\` and \`secret: { file, name }\`
+  (a gitignored env file in the project). The hub writes it there; you only see that it arrived.
 - Give the user the link the tool returns. Keep working on what doesn't depend on the answer; to wait, run
   \`npx hitloop wait --any\` (or \`--done <id>\`) in the background.
 - Read what they said with \`news\` (or \`npx hitloop news\`): answers, verdicts, comments on lines and pictures, and notes

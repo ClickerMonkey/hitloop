@@ -1364,7 +1364,7 @@
             <div class="card"><i>🗂️</i><h3>Saved in your project</h3><p>Plain JSON and markdown in <code>.hitl/</code>. Commit it, read it, grep it. Every request is its own file.</p></div>
             <div class="card"><i>🔒</i><h3>A token by default</h3><p>Reachable from your other devices over your Wi-Fi or Tailscale, but every request needs the token. <code>--local</code> for this computer only.</p></div>
             <div class="card"><i>🧱</i><h3>Agent output is untrusted</h3><p>Markdown is sanitised, HTML mockups are sandboxed with no scripts, files can't run script on the page.</p></div>
-            <div class="card"><i>🤫</i><h3>Secrets stay hidden</h3><p><code>.env</code>, keys and anything outside the project are never served, even through a link.</p></div>
+            <div class="card"><i>🤫</i><h3>Secrets stay hidden</h3><p><code>.env</code>, keys and anything outside the project are never served, even through a link. An API key you hand over from your phone goes straight into the project's gitignored <code>.env</code>; the agent only learns it arrived.</p></div>
             <div class="card"><i>🧩</i><h3>Any agent</h3><p>An MCP server for Claude Code and other MCP clients, and a CLI any agent or script can run.</p></div>
           </div>
         </div>

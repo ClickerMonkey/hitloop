@@ -81,8 +81,9 @@ export const questionSchema = {
     id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$', description: 'Stable id, unique in the set (questions and sections share ids)' },
     question: { type: 'string', description: 'Markdown: the question itself, short' },
     type: {
-      enum: ['single', 'multi', 'yesno', 'text', 'number', 'scale', 'rank'],
-      description: 'Default: single when it has options, else text. scale is min..max (default 1..5); rank orders the options.',
+      enum: ['single', 'multi', 'yesno', 'text', 'number', 'scale', 'rank', 'secret'],
+      description:
+        'Default: single when it has options, else text. scale is min..max (default 1..5); rank orders the options. secret asks for an API key, token or password: give secret {file, name}; the hub writes NAME=value into that gitignored env file and you only ever see a receipt ("RESEND_API_KEY received (36 characters)"). Never ask for a secret with any other type.',
     },
     header: { type: 'string', description: 'A short label above the question' },
     why: { type: 'string', description: 'Markdown: what the answer changes' },
@@ -104,6 +105,19 @@ export const questionSchema = {
     placeholder: { type: 'string' },
     multiline: { type: 'boolean' },
     tags: { type: 'array', items: { type: 'string' } },
+    secret: {
+      type: 'object',
+      required: ['file', 'name'],
+      description:
+        'type secret only: where the value goes. The hub writes NAME=value into file (replacing a NAME line, else adding one). file must be inside the project, named .env, .env.*, *.env or .secrets*, and ignored by git (not tracked); anything else is refused. The value is never stored in .hitl or shown to you.',
+      properties: {
+        file: { type: 'string', description: 'A path relative to the project folder, e.g. deploy/.secrets.env' },
+        name: { type: 'string', pattern: '^[A-Za-z_][A-Za-z0-9_]{0,127}$', description: 'The variable name, e.g. RESEND_API_KEY' },
+        minLength: { type: 'integer', minimum: 1, maximum: 8192, description: 'A hint checked before sending: at least this many characters' },
+        pattern: { type: 'string', description: 'A hint checked before sending: a regular expression the value matches, e.g. ^re_' },
+      },
+      additionalProperties: false,
+    },
   },
   additionalProperties: false,
 };

@@ -136,6 +136,32 @@ export function makeDemo(root) {
 
   // some answers already given
   q.answer('weather-plan', 'platform', { picked: ['web'], note: 'Phones first.' });
+
+  // secrets: keys go straight into an ignored env file (ignored here through .git/info/exclude, so the repository's own
+  // files stay as they are)
+  fs.appendFileSync(path.join(root, '.git', 'info', 'exclude'), '\n.env\n*.env\n.secrets*\n');
+  q.addQuestions(
+    'api-keys',
+    [
+      {
+        id: 'trail-data-key',
+        type: 'secret',
+        question: 'Your **Trail Data API** key',
+        why: 'The trail list comes from their API; without a key it falls back to last week\'s copy.',
+        blocking: true,
+        secret: { file: 'deploy/.secrets.env', name: 'TRAIL_DATA_API_KEY', pattern: '^td_', minLength: 20 },
+      },
+      {
+        id: 'map-token',
+        type: 'secret',
+        question: 'A Mapbox public token for the trail maps',
+        secret: { file: '.env', name: 'MAPBOX_TOKEN' },
+      },
+    ],
+    undefined,
+    { title: 'Keys for the trail data', from: 'Claude · branch trail-page' },
+  );
+  q.answerSecret('api-keys', 'map-token', 'pk.demo' + 'x'.repeat(29));
   return root;
 }
 

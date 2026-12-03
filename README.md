@@ -31,6 +31,7 @@ and it carries on. hitl gives that person somewhere to do it, instead of a chat 
 | **Comment on a selection** | Select any text — in a review item, a question, a file, a note — and tap **Comment**. The comment lands on that thing (the item and its lines, the question's thread, a note on the file and its lines, a reply on the note), or on the whole review or question set when the text is outside any one of them. It shows the text you selected and where it came from, and the agent reads both. |
 | **One at a time** | Swipe through a review: right for looks good, left for needs changes. Good for thirty screenshots. |
 | **Before and after** | Pictures with a slider (or side by side); code and text as after, before, and the changes between them. |
+| **Hand over a secret** | An agent needs an API key: you paste it into a masked box on your phone and the hub writes it straight into the project's gitignored env file. The agent only learns that it arrived and how long it is. See [Secrets](#secrets). |
 | **Approve** | An agent asks "Deploy 2.4.0 to production?" and waits. You get a notification, read what it will do, and tap **Approve** or **Refuse**. |
 | **Browse the files** | Highlighted code, rendered markdown with Mermaid and math, images, CSV, JSON, notebooks, git status, diffs and history, search, downloads. Big files and big folders open quickly. |
 | **Notes for the agent** | Write on any file, line or picture area, or about anything, with photos from your phone. The agent picks them up and resolves each with a reply. |
@@ -134,6 +135,40 @@ Formats: `npx hitloop schema questions`, `npx hitloop schema reviews` (or `schem
 ```
 
 A `file` item keeps a copy of the file as it was shown; if it changes later, the page says so and shows what changed.
+
+## Secrets
+
+When an agent needs an API key, a token or a password, it asks with a question of type `secret` instead of asking
+in chat or in a text question:
+
+```json
+{
+  "id": "resend-key",
+  "type": "secret",
+  "question": "Your Resend API key, for the contact form",
+  "why": "The site sends its mail through Resend.",
+  "secret": { "file": "fnloom-site/deploy/.secrets.env", "name": "RESEND_API_KEY", "pattern": "^re_" }
+}
+```
+
+- **On your phone** it's a masked box (with a show button) that's happy to take a paste. When you tap **Send**, the
+  hub writes `RESEND_API_KEY=<the key>` into that file: it replaces a `RESEND_API_KEY` line if there is one, or adds
+  one at the end, and leaves every other line alone. A new file is made readable by you only (0600, where the system
+  has file modes). The write is atomic (a temporary file, then a rename).
+- **The value goes nowhere else.** Not into `.hitl/`, the answers, the news, the decision log, notifications, the
+  hub's logs, MCP or CLI output, or git. hitl keeps a receipt: that it arrived, when, its length, and a short
+  fingerprint (the first 8 hex characters of its SHA-256), which is only good for telling whether two answers were
+  the same value. The agent reads `RESEND_API_KEY received (36 characters), written to fnloom-site/deploy/.secrets.env`.
+- **Replace** it any time: the card says "Received Dec 2 · 36 characters · Replace".
+- **Where it may go**: only a file inside the project (no `..`, no absolute paths, no link that leads outside), named
+  like a secrets file (`.env`, `.env.*`, `*.env`, `.secrets*`), and, when the project is a git repository,
+  ignored by git and not tracked. Anything else is refused when the agent asks (`add_questions`, `hitl ask`) and
+  again when you send. Questions are written by agents, so a bad one can't make hitl write anywhere else.
+- **Checks before sending**: one line only (no line breaks, so it can't add other lines to the file), at most 8 KB,
+  and the question's own hints (`minLength`, `pattern`, like `^re_`). Spaces and line breaks around a paste are
+  trimmed.
+- Sending needs the hub's token, like every other answer. The file browser doesn't show `.env`-style files (unless
+  `--show-secrets`).
 
 ## One server for every project
 
@@ -280,7 +315,8 @@ dashboard pictures above have the host name, session titles and project names sw
   are served so they can't run script, diagrams are drawn as images.
 - **DNS rebinding** is refused (unknown host names), and so are writes from other sites.
 - **The machine dashboard** is off unless you turn it on, reads only on this computer, and sends nothing anywhere.
-- **It writes only** in `.hitl/` and its own config folder; `init` also writes `CLAUDE.md`, and the hooks
+- **Secrets** go only into a gitignored env file inside the project, and nowhere else (see [Secrets](#secrets)).
+- **It writes only** in `.hitl/`, its own config folder and the env file a secret question names; `init` also writes `CLAUDE.md`, and the hooks
   `.claude/settings.json`.
 
 ## Development

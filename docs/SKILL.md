@@ -40,6 +40,25 @@ Each question: a stable `id`, a short `question`, `options` (each with a `descri
 start `"hidden": true` and an option `"shows": ["their-id"]`. Show files, code, diffs, diagrams and HTML mockups as
 `content` blocks rather than long prose.
 
+### Secrets (API keys, tokens, passwords)
+
+Never ask for a secret in chat, in a `text` question or in a message, and never put one in a question,
+`recommended` or `content`. Ask with `"type": "secret"` and say where it goes:
+
+```json
+{ "id": "resend-key", "type": "secret", "question": "Your Resend API key?", "why": "The contact form sends mail with it.",
+  "secret": { "file": "deploy/.secrets.env", "name": "RESEND_API_KEY", "pattern": "^re_" } }
+```
+
+- `file` is relative to the project, named `.env`, `.env.*`, `*.env` or `.secrets*`, and must be ignored by git
+  (add it to `.gitignore` first). Anything else is refused when you add the question.
+- The user pastes it on their phone; the hub writes `NAME=value` into that file. You never see the value: news and
+  `get_answers` say `RESEND_API_KEY received (36 characters), written to deploy/.secrets.env`. That receipt is all
+  there is. Its `fingerprint` (8 hex characters) only tells you whether a later answer is the same value.
+- To use it, have your code or script read the file (e.g. `dotenv`, `source`, `--env-file`). Don't print it, echo it,
+  log it, commit it, or read the file back into the conversation.
+- `minLength` and `pattern` are hints checked on the phone and the hub before the value is written.
+
 ## Showing things for review
 
 ```sh

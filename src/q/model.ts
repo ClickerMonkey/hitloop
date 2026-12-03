@@ -68,7 +68,7 @@ export interface OptionInput {
   hides?: string[] | string;
 }
 
-export const TYPES = ['single', 'multi', 'yesno', 'text', 'number', 'scale', 'rank'] as const;
+export const TYPES = ['single', 'multi', 'yesno', 'text', 'number', 'scale', 'rank', 'secret'] as const;
 export type QuestionType = (typeof TYPES)[number];
 export const PRIORITIES = ['blocking', 'high', 'normal', 'low'] as const;
 export type Priority = (typeof PRIORITIES)[number];
@@ -106,6 +106,19 @@ export interface QuestionInput {
   placeholder?: string;
   multiline?: boolean;
   tags?: string[];
+  /** type "secret": where the hub writes the value (NAME=value in a gitignored env file in the project) */
+  secret?: SecretTarget;
+}
+
+/** A secret's destination: the hub writes `name=value` into `file`; the value itself is never stored by hitl. */
+export interface SecretTarget {
+  /** a path relative to the project folder: a gitignored secrets file (.env, .env.*, *.env, .secrets*) */
+  file: string;
+  /** the variable's name, like RESEND_API_KEY */
+  name: string;
+  /** hints checked before it is sent: at least this many characters, and matching this regular expression */
+  minLength?: number;
+  pattern?: string;
 }
 
 export interface SectionInput {
@@ -180,6 +193,8 @@ export interface Question {
   placeholder: string;
   multiline: boolean;
   tags: string[];
+  /** type "secret": where its value goes */
+  secret?: SecretTarget;
   /** a fingerprint of what was asked: an answer given to another fingerprint is "changed" */
   rev: string;
   /** position in the set (0-based) */
@@ -233,12 +248,22 @@ export interface Answer {
   /** rank: option ids, first is most */
   order?: string[];
   note?: string;
+  /** a secret's receipt (never the value): it was written to file as name, this long; fingerprint is the first 8 hex
+   * characters of its SHA-256, only for telling whether two answers were the same value */
+  secret?: SecretReceipt;
   /** the question's fingerprint when it was answered */
   rev: string;
   at: string;
   seq: number;
   /** the agent applied it */
   ack?: { at: string; note: string };
+}
+
+export interface SecretReceipt {
+  file: string;
+  name: string;
+  length: number;
+  fingerprint: string;
 }
 
 export interface Message {
@@ -262,6 +287,62 @@ export interface AnswerFile {
 }
 
 export const emptyAnswers = (): AnswerFile => ({ version: 1, seq: 0, readSeq: 0, answers: {}, threads: {} });
+
+// ── secrets ──
+
+/** the only files a secret may be written to (by name): .env, .env.*, *.env, .secrets* */
+export const SECRET_FILES = /^(\.env(\..+)?|.+\.env|\.secrets.*)$/i;
+export const SECRET_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,127}$/;
+/** the most a secret's value may be (UTF-8 bytes) */
+export const SECRET_MAX = 8192;
+
+/** What's wrong with a secret's target as written (shape only; the hub also checks the disk and git), or ''. */
+export function secretTargetProblem(t: unknown): string {
+  if (!isObj(t)) return 'a secret question needs secret: { file, name }';
+  const file = t['file'];
+  const name = t['name'];
+  if (typeof file !== 'string' || !file.trim()) return 'secret.file is a path relative to the project folder, like deploy/.secrets.env';
+  if (/[\0\r\n]/.test(file)) return 'secret.file has a control character in it';
+  if (/^([a-z]:|\/|\\|~)/i.test(file)) return `secret.file "${file}" must be relative to the project folder (no absolute paths)`;
+  const parts = file.split(/[\\/]/);
+  if (parts.includes('..')) return `secret.file "${file}" must stay inside the project folder (no ..)`;
+  if (parts.some((p) => /^\.(git|hitl)$/i.test(p))) return `secret.file "${file}" can't be in .git or .hitl`;
+  const base = parts[parts.length - 1] ?? '';
+  if (!SECRET_FILES.test(base)) return `secret.file "${file}" isn't a secrets file: its name must be .env, .env.<something>, <something>.env or .secrets<something>`;
+  if (typeof name !== 'string' || !SECRET_NAME.test(name)) return `secret.name must be a variable name like RESEND_API_KEY (letters, digits, _)`;
+  const min = t['minLength'];
+  if (min !== undefined && (typeof min !== 'number' || !Number.isInteger(min) || min < 1 || min > SECRET_MAX)) return `secret.minLength is a whole number from 1 to ${SECRET_MAX}`;
+  const pat = t['pattern'];
+  if (pat !== undefined) {
+    if (typeof pat !== 'string' || !pat || pat.length > 500) return 'secret.pattern is a regular expression (a string)';
+    try {
+      new RegExp(pat);
+    } catch {
+      return `secret.pattern "${pat}" isn't a valid regular expression`;
+    }
+  }
+  for (const k of Object.keys(t)) if (!['file', 'name', 'minLength', 'pattern'].includes(k)) return `secret.${k} isn't a field (file, name, minLength, pattern)`;
+  return '';
+}
+
+/** What's wrong with a value for this secret, or ''. Never repeats the value. */
+export function secretValueProblem(t: SecretTarget, value: unknown): string {
+  if (typeof value !== 'string' || !value) return 'Nothing to send';
+  if (/[\r\n\0]/.test(value)) return "It can't have line breaks in it (paste it as one line)";
+  if (value.trim() !== value) return 'It starts or ends with a space; take the spaces off';
+  if (new TextEncoder().encode(value).length > SECRET_MAX) return `It's too long (the most is ${SECRET_MAX} bytes)`;
+  if (t.minLength !== undefined && [...value].length < t.minLength) return `That's shorter than expected (at least ${t.minLength} characters)`;
+  if (t.pattern) {
+    let ok = true;
+    try {
+      ok = new RegExp(t.pattern).test(value);
+    } catch {
+      ok = true;
+    }
+    if (!ok) return `That doesn't look right (expected to match ${t.pattern})`;
+  }
+  return '';
+}
 
 // ── helpers ──
 
@@ -439,9 +520,20 @@ export function normalise(id: string, input: unknown): Normalised {
       if ((type === 'single' || type === 'multi' || type === 'rank') && !options.length) {
         errors.push(`${qwhere}: a ${type} question needs options`);
       }
+      let secret: SecretTarget | undefined;
+      if (type === 'secret') {
+        const problem = secretTargetProblem(qi.secret);
+        if (problem) errors.push(`${qwhere}: ${problem}`);
+        else if (qi.secret) {
+          const t = qi.secret;
+          secret = { file: t.file.replace(/\\/g, '/').replace(/^\.\//, ''), name: t.name, ...(t.minLength !== undefined ? { minLength: t.minLength } : {}), ...(t.pattern !== undefined ? { pattern: t.pattern } : {}) };
+        }
+        if (options.length) errors.push(`${qwhere}: a secret question has no options`);
+        if (qi.recommended !== undefined) errors.push(`${qwhere}: a secret question has no recommended value (never put a secret in a question)`);
+      } else if (qi.secret !== undefined) errors.push(`${qwhere}: secret is only for type "secret"`);
       // the recommendation: on the question, or flagged on options
       let recommended: Question['recommended'];
-      if (qi.recommended !== undefined) {
+      if (qi.recommended !== undefined && type !== 'secret') {
         if (typeof qi.recommended === 'number') recommended = qi.recommended;
         else if (type === 'text') recommended = arr(qi.recommended).join(', ');
         else if (type === 'number' || type === 'scale') {
@@ -475,7 +567,7 @@ export function normalise(id: string, input: unknown): Normalised {
         hidden: qi.hidden === true,
         showIf: conditions(qi.showIf, qwhere, errors),
         allowOther: (type === 'single' || type === 'multi') && qi.allowOther !== false,
-        allowNote: qi.allowNote !== false,
+        allowNote: type !== 'secret' && qi.allowNote !== false,
         min,
         max,
         step: num(qi.step),
@@ -485,6 +577,7 @@ export function normalise(id: string, input: unknown): Normalised {
         placeholder: str(qi.placeholder),
         multiline: qi.multiline !== false,
         tags: Array.isArray(qi.tags) ? qi.tags.map(String) : [],
+        ...(secret ? { secret } : {}),
         rev: '',
         index: index++,
       };
@@ -536,8 +629,10 @@ function revealers(set: QSet): Set<string> {
   return r;
 }
 
-export function fingerprint(q: Pick<Question, 'question' | 'type' | 'options' | 'min' | 'max'>): string {
-  return hash(JSON.stringify([q.question.trim(), q.type, q.options.map((o) => [o.id, o.label.trim()]), q.min ?? null, q.max ?? null]));
+export function fingerprint(q: Pick<Question, 'question' | 'type' | 'options' | 'min' | 'max' | 'secret'>): string {
+  // a secret's target is part of what was asked: moving it means the value has to be sent again
+  const target = q.secret ? [q.secret.file, q.secret.name] : [];
+  return hash(JSON.stringify([q.question.trim(), q.type, q.options.map((o) => [o.id, o.label.trim()]), q.min ?? null, q.max ?? null, ...target]));
 }
 
 export function allQuestions(set: QSet): Question[] {
@@ -712,6 +807,10 @@ export function answerText(q: Question | undefined, a: Answer): string {
       break;
     }
     default: {
+      if (a.secret) {
+        parts.push(`${a.secret.name} received (${a.secret.length} character${a.secret.length === 1 ? '' : 's'}), written to ${a.secret.file}`);
+        break;
+      }
       if (a.picked?.length) {
         const labels = a.picked.map((id, i) => q?.options.find((o) => o.id === id)?.label ?? a.labels?.[i] ?? id);
         parts.push(labels.join('; '));
@@ -800,6 +899,13 @@ export function checkAnswer(q: Question, input: AnswerInput): { ok: true; answer
   const out: Omit<Answer, 'at' | 'seq' | 'rev'> = { status };
   const note = typeof input.note === 'string' ? input.note.slice(0, 20000) : '';
   if (note.trim()) out.note = note;
+  if (q.type === 'secret') {
+    // the value never goes through here (it isn't stored): the hub writes it with its own endpoint
+    delete out.note;
+    if (status === 'delegated') return { ok: false, error: "A secret can't be left to the agent" };
+    if (status === 'answered') return { ok: false, error: 'Send a secret with the secret endpoint (api/q/<set>/secret)' };
+    return { ok: true, answer: out };
+  }
   if (status !== 'answered') return { ok: true, answer: out };
   const ids = new Set(q.options.map((o) => o.id));
   if (q.type === 'single' || q.type === 'multi' || q.type === 'yesno') {
@@ -836,7 +942,7 @@ export function checkAnswer(q: Question, input: AnswerInput): { ok: true; answer
 /** The answer "accept the recommendation" gives, or undefined when there is none. */
 export function recommendedAnswer(q: Question): AnswerInput | undefined {
   const r = q.recommended;
-  if (r === undefined) return undefined;
+  if (r === undefined || q.type === 'secret') return undefined;
   if (q.type === 'number' || q.type === 'scale') return typeof r === 'number' ? { status: 'answered', number: r } : undefined;
   if (q.type === 'text') return typeof r === 'string' && r ? { status: 'answered', text: r } : undefined;
   if (q.type === 'rank') return Array.isArray(r) && r.length === q.options.length ? { status: 'answered', order: r } : undefined;
