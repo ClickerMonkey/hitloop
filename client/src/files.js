@@ -6,7 +6,7 @@ import { renderTree, wireTree } from './tree.js';
 import { renderFolder, wireFolder, clearFilter } from './folder.js';
 import { closeFile, refreshFileThreads, renderFile, step } from './file.js';
 import { focusSearch, forgetFiles, quickOpen, renderSearch, wireSearchBar } from './search.js';
-import { branchHtml, refreshChangesThreads, renderChanges, renderHistory } from './changes.js';
+import { branchHtml, refreshChangesThreads, renderBranch, renderChanges, renderHistory } from './changes.js';
 import { renderReviewPage, updateReviewBadge } from './review.js';
 import { icon } from './icons.js';
 
@@ -45,6 +45,7 @@ async function renderMain(force = false) {
   if (w.m === 'search' && w.q) await renderSearch(m);
   else if (w.m === 'changes') await renderChanges(m);
   else if (w.m === 'history') await renderHistory(m);
+  else if (w.m === 'branch') await renderBranch(m);
   else if (w.m === 'review') renderReviewPage(m, w.q, (f) => nav({ q: f }));
   else await renderFolder(m);
   if (!(phone.matches && w.open)) scroller(m).scrollTop = scrolled;
@@ -111,7 +112,7 @@ export async function filesChanged(b) {
   if (!active) return;
   const w = where();
   const openPath = w.open ? (w.folder ? w.folder + '/' : '') + w.open : '';
-  if (w.m === 'changes' || w.m === 'history' ? b.git : !w.m && (b.folders.includes(w.folder) || b.git)) await renderMain(true);
+  if (w.m === 'changes' || w.m === 'history' || w.m === 'branch' ? b.git || (w.m === 'branch' && b.files.length > 0) : !w.m && (b.folders.includes(w.folder) || b.git)) await renderMain(true);
   if (openPath && b.files.includes(openPath)) renderFile($('file'), true);
   if (wide.matches) renderTree();
 }
@@ -127,7 +128,7 @@ on('comments', () => {
   refreshFileThreads($('file'));
   const w = where();
   if (w.m === 'review' || !w.m) renderMain(true);
-  else if (w.m === 'changes') refreshChangesThreads($('main'));
+  else if (w.m === 'changes' || w.m === 'branch') refreshChangesThreads($('main'));
   if (wide.matches) renderTree();
 });
 on('settings', () => {

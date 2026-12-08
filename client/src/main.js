@@ -19,6 +19,7 @@ import { showSet, leaveSet, setChanged } from './q/page.js';
 import { showReview, leaveReview, reviewChanged } from './r/page.js';
 import { showMachine, leaveMachine, machineEvent } from './machine/page.js';
 import { showNotify, leaveNotify, listenForTaps, notifySummary } from './notify.js';
+import { isTop, worktreesOf } from './worktrees.js';
 import './grow.js';
 
 function applyTheme() {
@@ -38,7 +39,7 @@ function parse() {
   const key = parts[1];
   const sec = parts[2] || '';
   const q = new URLSearchParams(qs);
-  if (sec === 'files') return { page: where().m === 'changes' || where().m === 'history' ? 'changes' : 'files', key };
+  if (sec === 'files') return { page: where().m === 'changes' || where().m === 'history' || where().m === 'branch' ? 'changes' : 'files', key };
   if (sec === 'q' && parts[3]) return { page: 'questions', key, id: parts[3], focus: parts[4] || '' };
   if (sec === 'r' && parts[3]) return { page: 'review', key, id: parts[3], focus: parts[4] || '' };
   if (sec === 'notes') return { page: 'notes', key, filter: q.get('f') || '' };
@@ -224,9 +225,16 @@ function projectMenu() {
   pop.id = 'proj-menu';
   pop.className = 'pop menu';
   pop.setAttribute('role', 'menu');
-  pop.innerHTML = state.hub.projects
+  // a project's worktrees come right after it, indented
+  const all = state.hub.projects;
+  const top = all.filter((p) => isTop(p, all));
+  // (only those waiting on you, and the open one: a project can have dozens; its home lists them all)
+  const ordered = top.flatMap((p) => [p, ...worktreesOf(all, p.key).filter((c) => c.key === state.project || waitingIn(c) > 0)]);
+  pop.innerHTML = ordered
     .map((p) => {
       const n = waitingIn(p);
+      const sub = !top.includes(p);
+      if (sub) return `<a class="menu-item sub${p.key === state.project ? ' on' : ''}" href="#/p/${encodeURIComponent(p.key)}"><span class="menu-ic">${icon('git-branch', 14)}</span><span class="grow">${esc(p.worktree.branch || p.worktree.folder)}</span>${n ? `<span class="count">${n}</span>` : ''}</a>`;
       return `<a class="menu-item${p.key === state.project ? ' on' : ''}" href="#/p/${encodeURIComponent(p.key)}"><span class="proj-mark" style="--hue:${hueOf(p.name)}">${esc(p.name.slice(0, 1).toUpperCase())}</span><span class="grow">${esc(p.name)}</span>${n ? `<span class="count">${n}</span>` : ''}</a>`;
     })
     .join('') + `<div class="menu-sep" role="separator"></div><a class="menu-item" href="#/"><span class="menu-ic">${icon('home', 16)}</span><span class="grow">Every project</span></a>`;

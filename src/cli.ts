@@ -405,8 +405,10 @@ async function serve(): Promise<void> {
   const served = solo ? () => [{ key: keyFor(root), root }] : () => keyed(projects()).filter((p) => fs.existsSync(p.root));
   let listening = port;
   const views = new Map<string, ProjectView>();
+  // the worktrees the hub found are projects too (they aren't in the list): known once it's running
+  let found: () => { key: string; root: string }[] = () => [];
   const viewOf = (key: string) => {
-    const p = served().find((x) => x.key === key);
+    const p = served().find((x) => x.key === key) ?? found().find((x) => x.key === key);
     if (!p) return undefined;
     let v = views.get(key);
     if (!v || v.root !== path.resolve(p.root)) views.set(key, (v = openProject(p.root)));
@@ -437,6 +439,8 @@ async function serve(): Promise<void> {
     onMachine: (e) => notifier.machine(e),
   });
   listening = running.port;
+  found = running.worktrees;
+  for (const p of found()) notifier.baseline(p.key);
   if (!solo) writeHubState({ pid: process.pid, port: running.port, host, token, base, version, started: new Date().toISOString() });
 
   const key = solo ? keyFor(root) : keyed(projects()).find((k) => same(k.root, root))?.key;

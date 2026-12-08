@@ -15,6 +15,7 @@ import { dualServer, caInfo, ensureTls, type TlsSource } from './hub/tls.js';
 import { EVENTS, eventOn, isSlackWebhook, maskSlack, notifyConfig, send, testNotice, type NotifyEvent } from './hub/notify.js';
 import { deviceName, pushAll, subscribe, subscriptions, unsubscribe, vapidPublicKey } from './hub/webpush.js';
 import { lanAddresses, updateUserConfig } from './hub/registry.js';
+import { WorktreeFinder } from './hub/worktrees.js';
 
 export interface ServedProject {
   key: string;
@@ -51,6 +52,8 @@ export interface Running {
   https: () => boolean;
   port: number;
   pool: Map<string, Workspace>;
+  /** the worktrees the hub found and serves as projects of their own (not in the project list) */
+  worktrees: () => ServedProject[];
   close: () => Promise<void>;
 }
 
@@ -80,9 +83,12 @@ export async function start(opts: Options): Promise<Running> {
     for (const c of clients) c.write(msg);
   };
 
+  // every project's git worktrees, wherever they are: each served as a project, grouped under its main checkout
+  const finder = new WorktreeFinder();
+  const served = () => [...opts.projects(), ...finder.extra];
   let started = false;
-  const refresh = () => {
-    const list = opts.projects();
+  const refresh = (metaChanged = false) => {
+    const list = served();
     const keys = new Set(list.map((p) => p.key));
     let changed = false;
     for (const [k, w] of pool)
@@ -97,19 +103,34 @@ export async function start(opts: Options): Promise<Running> {
       if (started) opts.onProject?.(p.key);
       changed = true;
     }
-    if (changed) broadcast('projects', {});
+    for (const [k, w] of pool) {
+      w.worktree = finder.meta.get(k);
+      w.worktreeRows = () => finder.rows(k, w.root);
+    }
+    if (changed || metaChanged) broadcast('projects', {});
   };
+  const findWorktrees = () =>
+    finder
+      .scan(opts.projects())
+      .then((c) => c && refresh(true))
+      .catch(() => undefined);
+  await findWorktrees();
   refresh();
   started = true;
+  const wtTick = setInterval(findWorktrees, 4000);
+  wtTick.unref();
   // the machine dashboard belongs to the hub (one per computer), not to a --solo server
   const machine = opts.mode === 'hub' ? new Machine(broadcast, opts.onMachine) : undefined;
-  const tick = setInterval(refresh, 3000);
+  const tick = setInterval(() => refresh(), 3000);
   tick.unref();
   let listWatch: fs.FSWatcher | undefined;
   if (opts.watchList) {
     try {
       listWatch = fs.watch(path.dirname(opts.watchList), (_e, name) => {
-        if (String(name) === path.basename(opts.watchList ?? '')) refresh();
+        if (String(name) === path.basename(opts.watchList ?? '')) {
+          refresh();
+          void findWorktrees();
+        }
       });
       listWatch.on('error', () => undefined);
     } catch {
@@ -324,8 +345,10 @@ export async function start(opts: Options): Promise<Running> {
     https: () => !!opts.tls?.enabled(),
     port,
     pool,
+    worktrees: () => finder.extra,
     close: async () => {
       clearInterval(tick);
+      clearInterval(wtTick);
       clearInterval(ping);
       clearInterval(certCheck);
       machine?.close();

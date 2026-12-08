@@ -25,6 +25,7 @@ import { decisions } from './agent.js';
 import { hookStatus, setHooks } from './hooks.js';
 import { body, disposition, imageMarks, json, photos, posInt, str, strList, text } from './http.js';
 import { StoreError } from './hub/atomic.js';
+import type { WorktreeMeta, WorktreeRow } from './hub/worktrees.js';
 
 export interface ProjectSettings {
   exclude: string[];
@@ -67,6 +68,10 @@ export class Workspace {
   private authorP: Promise<string> | undefined;
   private pending = new Map<string, NodeJS.Timeout>();
   private mtimes = new Map<string, number>();
+  /** its place among its repository's worktrees (set by the hub; undefined when the repository has only one) */
+  worktree: WorktreeMeta | undefined;
+  /** every worktree of its repository, with what's changed in each (set by the hub) */
+  worktreeRows: (() => Promise<{ base: string; worktrees: WorktreeRow[] }>) | undefined;
 
   constructor(
     readonly key: string,
@@ -92,7 +97,17 @@ export class Workspace {
   }
 
   get name(): string {
+    const wt = this.worktree;
+    // another worktree of a project: "<project> › <branch>", so it reads as part of its project everywhere
+    if (wt && !wt.main && wt.parent !== this.key) return `${wt.parentName} › ${wt.branch || wt.folder}`;
     return path.basename(this.root) || this.root;
+  }
+
+  /** what the page shows about its worktree */
+  private worktreeInfo(): Record<string, unknown> | null {
+    const wt = this.worktree;
+    if (!wt) return null;
+    return { parent: wt.parent, parentName: wt.parentName, path: tilde(wt.path), branch: wt.branch, detached: wt.detached, main: wt.main, locked: wt.locked, found: wt.found, folder: wt.folder };
   }
 
   git(): Promise<Git | undefined> {
@@ -117,10 +132,16 @@ export class Workspace {
       return git.status().then((s) => ({
         ...s,
         // hitl's own files are ours, not the project's: keep them out of the changes
-        changes: s.changes.filter((c) => !c.path.startsWith('.hitl/') && this.visible(c.path)),
+        changes: s.changes.filter((c) => !c.path.startsWith('.hitl/') && this.visible(c.path) && !this.inNested(c.path)),
         ignored: s.ignored.filter((i) => this.visible(i.replace(/\/$/, ''))),
       }));
     }));
+  }
+
+  /** inside another worktree that lives in this project's folder (it's a checkout of its own, not a change here) */
+  private inNested(rel: string): boolean {
+    const p = rel.replace(/\/$/, '');
+    return !!this.worktree?.nested.some((n) => p === n || p.startsWith(n + '/'));
   }
 
   /** someone is looking at this project's files: watch them (until it's been quiet a while) */
@@ -210,6 +231,7 @@ export class Workspace {
       key: this.key,
       name: this.name,
       root: tilde(this.root),
+      worktree: this.worktreeInfo(),
       questions: this.questions.summaries(),
       reviews: this.reviews.summaries(),
       notes: { open: notes.filter((c) => c.status === 'open').length, total: notes.length, unread: this.notes.unread() },
@@ -247,6 +269,7 @@ export class Workspace {
         root: tilde(this.root),
         git: !!git,
         gitPrefix: git?.prefix ?? '',
+        worktree: this.worktreeInfo(),
         author: await this.author(),
         readOnly: this.settings.readOnly,
         notes: { json: toRel(this.scope, this.notes.jsonPath), md: toRel(this.scope, this.notes.mdPath), dir: '.hitl/notes', prompt: agentPrompt(toRel(this.scope, this.notes.mdPath)) },
@@ -254,6 +277,11 @@ export class Workspace {
       });
     }
     if (p === '/api/overview') return json(res, 200, this.overview());
+    if (p === '/api/worktrees') {
+      if (!this.worktreeRows) return json(res, 200, { base: '', worktrees: [] });
+      const r = await this.worktreeRows();
+      return json(res, 200, { base: r.base, worktrees: r.worktrees.map((w) => ({ ...w, path: tilde(w.path) })) });
+    }
     if (p === '/api/list') {
       this.touch();
       const entries = list(this.scope, q('p'));
@@ -303,7 +331,7 @@ export class Workspace {
     const git = await this.git();
     if (!git) return json(res, 404, { error: 'Not a git repository' });
     const rel = q('p');
-    if (p !== '/api/git/status' && p !== '/api/git/history' && inside(this.scope, rel) === undefined) return json(res, 404, { error: 'not found' });
+    if (p !== '/api/git/status' && p !== '/api/git/history' && p !== '/api/git/compare' && inside(this.scope, rel) === undefined) return json(res, 404, { error: 'not found' });
     switch (p) {
       case '/api/git/status':
         this.touch();
@@ -326,6 +354,19 @@ export class Workspace {
       case '/api/git/log': {
         const all = await git.log(rel, 31, Math.max(0, Number(q('skip')) || 0));
         return json(res, 200, { commits: all.slice(0, 30), more: all.length > 30 });
+      }
+      case '/api/git/compare': {
+        // everything this branch changed against the base branch (main): its commits and every file, committed or not
+        const c = await git.compare();
+        c.files = c.files.filter((f) => !f.path.startsWith('.hitl/') && this.visible(f.path) && !this.inNested(f.path));
+        return json(res, 200, c);
+      }
+      case '/api/git/compare-diff': {
+        const mb = q('base');
+        const from = q('from');
+        if (!isRev(mb)) return json(res, 400, { error: 'bad revision' });
+        if (from && inside(this.scope, from) === undefined) return json(res, 404, { error: 'not found' });
+        return text(res, await git.compareDiff(mb, rel, from || undefined));
       }
       case '/api/git/history':
         return json(res, 200, await git.history(Math.max(0, Number(q('skip')) || 0), 50, q('q').trim().slice(0, 200)));

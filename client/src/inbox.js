@@ -7,6 +7,7 @@ import { icon } from './icons.js';
 import { ring, hueOfText, setHref } from './q/page.js';
 import { reviewHref } from './r/page.js';
 import { closeButton } from './close.js';
+import { fillWorktrees, isTop, worktreeChips, worktreeLine, worktreesOf, worktreesSection } from './worktrees.js';
 
 const t = (s) => Date.parse(s || '') || 0;
 
@@ -72,29 +73,38 @@ export function renderInbox(el, key = '') {
   let html = `<div class="page-wrap inbox">`;
   html += `<header class="page-hero"><div>${p ? `<span class="eyebrow">${esc(p.name)}</span>` : '<span class="eyebrow">Human In The Loop</span>'}<h1>${waiting.length ? `${waiting.length} waiting on you` : 'All caught up'}</h1>${
     gates ? `<p><span class="badge danger">${icon('warning', 13)} ${gates} approval${gates === 1 ? '' : 's'}: an agent is waiting</span></p>` : ''
-  }</div></header>`;
+  }${p ? worktreeLine(p) : ''}</div></header>`;
   if (p) html += projectLinks(p);
+  // the project's worktrees: after what's waiting, before what's done (or the "nothing yet" note)
+  const wtSec = p ? worktreesSection(p) : '';
+  if (wtSec && !waiting.length) html += wtSec;
   if (!all.length) {
     html += `<div class="empty"><div class="empty-art">${icon('chat', 34)}</div><h2>Nothing from an agent yet</h2><p>When an agent asks you something, shows you something or waits for your OK, it shows up here (and as a notification on your phone or computer: <a href="#/notify">Notifications</a>). In a project folder, run <code>npx hitloop init</code> once to set it up for Claude Code.</p>${p ? `<p><a class="btn" href="#/p/${encodeURIComponent(p.key)}/files/">${icon('folder', 16)} Browse the files</a></p>` : ''}</div>`;
   } else {
     if (waiting.length) html += `<section class="inbox-sec"><div class="sets">${waiting.map((r) => rowHtml(r, many)).join('')}</div></section>`;
+    if (wtSec && waiting.length) html += wtSec;
     if (done.length) html += `<details class="inbox-done"${waiting.length ? '' : ' open'}><summary>${icon('check', 15)} Done (${done.length})</summary><div class="sets">${done.slice(0, 60).map((r) => rowHtml(r, many)).join('')}</div></details>`;
   }
   if (!key && projects.length) {
+    // a project's worktrees sit under its card, as branch chips
+    const waitingIn = (x) => rows([x]).filter((r) => r.waiting).length;
     html += `<section class="inbox-sec"><h2 class="sec-h">Projects</h2><div class="proj-grid">${projects
+      .filter((pr) => isTop(pr, projects))
       .map((pr) => {
-        const w = rows([pr]).filter((r) => r.waiting).length;
-        return `<a class="proj-card" href="#/p/${encodeURIComponent(pr.key)}"><span class="proj-mark" style="--hue:${hueOfText(pr.name)}">${esc(pr.name.slice(0, 1).toUpperCase())}</span><span class="proj-text"><b>${esc(pr.name)}</b><span class="faint">${esc(pr.root)}</span></span>${w ? `<span class="count">${w}</span>` : ''}${pr.notes.open ? `<span class="pill">${pr.notes.open} note${pr.notes.open === 1 ? '' : 's'}</span>` : ''}</a>`;
+        const kids = worktreesOf(projects, pr.key);
+        const w = waitingIn(pr);
+        return `<div class="proj-item"><a class="proj-card" href="#/p/${encodeURIComponent(pr.key)}"><span class="proj-mark" style="--hue:${hueOfText(pr.name)}">${esc(pr.name.slice(0, 1).toUpperCase())}</span><span class="proj-text"><b>${esc(pr.name)}</b><span class="faint">${esc(pr.root)}</span></span>${w ? `<span class="count">${w}</span>` : ''}${pr.notes.open ? `<span class="pill">${pr.notes.open} note${pr.notes.open === 1 ? '' : 's'}</span>` : ''}</a>${worktreeChips(kids, waitingIn, pr.key)}</div>`;
       })
       .join('')}</div></section>`;
   }
   html += '</div>';
   el.innerHTML = html;
+  if (p?.worktree) void fillWorktrees(el);
 }
 
 function projectLinks(p) {
   const k = encodeURIComponent(p.key);
-  return `<nav class="proj-links"><a class="tile" href="#/p/${k}/files/">${icon('folder', 20)}<b>Files</b><span class="faint">Browse &amp; search</span></a><a class="tile" href="#/p/${k}/files/?m=changes">${icon('diff', 20)}<b>Changes</b><span class="faint">Since last commit</span></a><a class="tile" href="#/p/${k}/notes">${icon('chat', 20)}<b>Notes</b><span class="faint">${p.notes.open ? `${p.notes.open} open` : 'You &amp; the agent'}</span></a><a class="tile" href="#/p/${k}/decisions">${icon('check', 20)}<b>Decisions</b><span class="faint">What you decided</span></a></nav>`;
+  return `<nav class="proj-links"><a class="tile" href="#/p/${k}/files/">${icon('folder', 20)}<b>Files</b><span class="faint">Browse &amp; search</span></a><a class="tile" href="#/p/${k}/files/?m=changes">${icon('diff', 20)}<b>Changes</b><span class="faint">Since last commit</span></a>${p.worktree && !p.worktree.main && p.worktree.parent !== p.key ? `<a class="tile" href="#/p/${k}/files/?m=branch">${icon('git-branch', 20)}<b>Branch</b><span class="faint">Changed vs main</span></a>` : ''}<a class="tile" href="#/p/${k}/notes">${icon('chat', 20)}<b>Notes</b><span class="faint">${p.notes.open ? `${p.notes.open} open` : 'You &amp; the agent'}</span></a><a class="tile" href="#/p/${k}/decisions">${icon('check', 20)}<b>Decisions</b><span class="faint">What you decided</span></a></nav>`;
 }
 
 // ── the decision log ──

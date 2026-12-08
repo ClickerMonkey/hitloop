@@ -130,3 +130,6 @@ session's name or the branch.
 
 `.hitl/questions/`, `.hitl/reviews/` (the agent writes these), `.hitl/answers/` and `.hitl/notes/` (hitl writes these,
 with readable `.md` copies), `.hitl/media/` (pictures, snapshots, photos). Formats: `npx hitloop schema questions|reviews`.
+
+In a git worktree, `.hitl` lives in the worktree and goes with it when the worktree is removed: inside one, point at the
+main checkout instead (`hitl -C <main checkout> …`, or MCP's `folder`), so the request lands where the user keeps theirs.

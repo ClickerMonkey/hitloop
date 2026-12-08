@@ -26,7 +26,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  max-width: 26ch;
+  max-width: 40ch;
   height: var(--control-sm);
   padding: 0 8px 0 4px;
   border: 1px solid var(--border);
@@ -356,7 +356,7 @@ textarea {
 }
 .proj-links {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
   gap: var(--space-2);
 }
 @media (max-width: 640px) {
@@ -1805,4 +1805,111 @@ body {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+/* ── worktrees: branch chips under a project's card, the line under a project's title, the Worktrees list ── */
+.proj-item {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  align-content: start;
+}
+.wt-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-left: var(--space-2);
+}
+.wt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text-dim);
+  font-size: var(--text-xs);
+}
+.wt-chip > span:not(.count) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wt-chip .i {
+  color: var(--accent);
+  flex: none;
+}
+.wt-chip:hover {
+  text-decoration: none;
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+.wt-chip .count {
+  font-size: 11px;
+}
+.wt-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 0;
+}
+.wt-path {
+  overflow-wrap: anywhere;
+}
+.wt-list {
+  display: grid;
+  gap: var(--space-2);
+}
+.wt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.wt-row .wt-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  flex: 1 1 320px;
+  min-width: 0;
+  color: var(--text);
+}
+.wt-row .wt-main:hover {
+  text-decoration: none;
+}
+.wt-row.current {
+  border-color: var(--accent);
+}
+.wt-row.gone {
+  opacity: 0.65;
+}
+.wt-last {
+  font-size: var(--text-sm);
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+.wt-go {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.menu-item.sub {
+  padding-left: 28px;
+  font-size: var(--text-sm);
+}
+.sec-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sec-h .i {
+  color: var(--accent);
+}
+.wt-chip.more {
+  color: var(--accent);
+  border-style: dashed;
 }

@@ -34,6 +34,7 @@ and it carries on. hitl gives that person somewhere to do it, instead of a chat 
 | **Hand over a secret** | An agent needs an API key: you paste it into a masked box on your phone and the hub writes it straight into the project's gitignored env file. The agent only learns that it arrived and how long it is. See [Secrets](#secrets). |
 | **Approve** | An agent asks "Deploy 2.4.0 to production?" and waits. You get a notification, read what it will do, and tap **Approve** or **Refuse**. |
 | **Browse the files** | Highlighted code, rendered markdown with Mermaid and math, images, CSV, JSON, notebooks, git status, diffs and history, search, downloads. Big files and big folders open quickly. |
+| **Worktrees** | Every git worktree of a project, wherever it is on disk, is a project of its own under its main checkout: its branch, what's changed in it, how far it is from main, its files, and a **vs main** tab with everything the branch changed (commits and uncommitted work). See [Worktrees](#worktrees). |
 | **Notes for the agent** | Write on any file, line or picture area, or about anything, with photos from your phone. The agent picks them up and resolves each with a reply. |
 | **Messages from the agent** | The agent tells you something (done, stuck, a heads-up), on a file, on lines or about nothing in particular. Your phone gets it; reply on the thread and the agent reads your reply. |
 | **Decisions** | Everything you answered, approved or gave a verdict on, searchable. Agents check it before asking again. |
@@ -202,6 +203,27 @@ Settings can also go in `~/.config/hitl/config.json` (`port`, `host`, `base`, `t
 
 The links include every address your phone might use: your Wi-Fi or LAN address, and a Tailscale address if you have
 one. Add the page to your phone's home screen and it opens like an app.
+
+## Worktrees
+
+Agents often work in git worktrees (`git worktree add`, Claude Code's `.claude/worktrees/…`), and those can be
+anywhere on disk. The hub finds every worktree of the projects it serves, by itself, and serves each one as a project
+of its own, grouped under its main checkout. Nothing to add: a new worktree shows up within a few seconds, and one you
+remove goes away.
+
+- **The inbox**: a project's worktrees are branch chips under its card (with what's waiting in each); the project
+  picker lists them under it. A request made inside a worktree says so (`trailhead › retry-lookups`).
+- **A project's home**: under its title, the branch and whose worktree it is; a **Worktrees** list with each one's
+  branch, folder, last commit, files changed / staged / new, how far ahead and behind the main branch it is, and its
+  upstream. Each opens as a project: Files, Changes, Notes, Decisions, its own requests.
+- **Changes → vs main**: everything a branch changed since it parted from the main branch: its commits, and every file
+  that differs (committed, uncommitted and new), with all the diffs. The main branch is the remote's default branch
+  (`origin/HEAD`), else the main checkout's branch, else `main` or `master`. Shown for any checkout that isn't on it.
+- A worktree inside the project's folder is a checkout of its own, so it's kept out of the main checkout's changes.
+
+Requests an agent makes inside a worktree are kept in that worktree's `.hitl` folder and go with it when it's
+removed. To keep the answers, point the agent at the main checkout (`hitl -C <main checkout> …`), or copy
+`.hitl/answers` over before removing the worktree.
 
 ## Notifications
 

@@ -166,3 +166,28 @@ Phil's need: give an agent API keys from his phone, securely, while away from th
 
 Built: `src/q/secret.ts` (target checks, the writer, the receipt), `Questions.answerSecret` and `secretProblems`,
 `POST p/<key>/api/q/<set>/secret`, the card in `client/src/q/question.js` (`secretInput`), `test/secrets.test.mjs`.
+
+## Decisions: worktrees (Phil, 2026-12-08)
+
+Phil's request: "Update hitloop to better support worktrees. They could be anywhere but if there was some way to fully
+support them anywhere in the viewable filesystem that would be great so people can see what files have changed, what the
+branch is - etc"
+
+Built:
+
+- **Finding them** (`src/fs/worktrees.ts`, `src/hub/worktrees.ts`): for every served project, the repository is found by
+  reading `.git` files upward (no git process); `git worktree list --porcelain` runs only when the repository's
+  `worktrees/` folder or a worktree's HEAD changes (checked every 4 s). Every worktree not already a project is served as
+  one, keyed `<project>~<folder>`, named `<project> › <branch>`, not written to projects.json (it comes and goes with
+  the worktree). The group's home is the main checkout when it's served, else the repository's first project.
+- **Per project** (`worktree` in `api/info` and each project's overview): parent, branch, path, main, found, locked.
+  `p/<key>/api/worktrees` lists the repository's worktrees with each one's state (staged / unstaged / new / conflicts,
+  last commit, upstream ahead/behind, ahead/behind the base branch), cached 4 s.
+- **vs main** (`Git.compare`, `p/<key>/api/git/compare` and `compare-diff`): the base is origin/HEAD's branch, else the
+  main worktree's branch, else main/master (local names first); merge-base → commits (up to 100) and every file that
+  differs from the merge-base in the working tree, plus untracked files. Changes view tab `?m=branch`.
+- **The page** (`client/src/worktrees.js`): branch chips under a project's card in the inbox, worktrees indented in the
+  project picker, a branch line under the project's title, a Worktrees list on its home, a Branch tile for worktrees.
+- A worktree nested in a project's folder is kept out of that project's git changes.
+- Notifications cover requests in found worktrees too (the CLI's notifier looks them up).
+- Not changed: requests made inside a worktree still live in its own `.hitl` (their file paths are the worktree's).

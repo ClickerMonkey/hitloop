@@ -19,13 +19,99 @@ export function branchHtml() {
   return `<span class="branch" title="${esc(g.upstream ? `Tracking ${g.upstream}` : 'No upstream')}">${icon('git-branch', 14)}${esc(g.branch || 'detached')}${g.head ? ` <span class="faint">${esc(g.head)}</span>` : ''}${sync ? ` <span class="sync">${sync}</span>` : ''}</span>`;
 }
 
-/** the page's tabs: what's uncommitted, and the history */
+/** the page's tabs: what's uncommitted, everything the branch changed against the base (when it isn't the base), and the history */
 function tabsHtml(on) {
   const n = state.git?.changes.length || 0;
-  return `<div class="tabs gtabs"><button class="btn${on === 'changes' ? ' on' : ''}" data-gt="changes">Uncommitted${n ? ` <span class="count-pill">${n}</span>` : ''}</button><button class="btn${on === 'history' ? ' on' : ''}" data-gt="history">${icon('clock', 14)} History</button></div>`;
+  const c = cmp?.project === state.project ? cmp.data : null;
+  const branch = c && !c.same && c.base ? `<button class="btn${on === 'branch' ? ' on' : ''}" data-gt="branch">${icon('git-branch', 14)} vs ${esc(c.base)}${c.files.length ? ` <span class="count-pill">${c.files.length}</span>` : ''}</button>` : '';
+  return `<div class="tabs gtabs"><button class="btn${on === 'changes' ? ' on' : ''}" data-gt="changes">Uncommitted${n ? ` <span class="count-pill">${n}</span>` : ''}</button>${branch}<button class="btn${on === 'history' ? ' on' : ''}" data-gt="history">${icon('clock', 14)} History</button></div>`;
 }
 function wireTabs(el) {
   el.querySelectorAll('[data-gt]').forEach((b) => (b.onclick = () => go({ folder: where().folder, m: b.dataset.gt })));
+  // the branch tab shows once git says what this branch is measured against
+  const tabs = el.querySelector('.gtabs');
+  void compare().then(() => {
+    if (!tabs?.isConnected) return;
+    const on = tabs.querySelector('.on')?.dataset.gt || '';
+    const fresh = document.createElement('div');
+    fresh.innerHTML = tabsHtml(on);
+    if (fresh.firstElementChild && fresh.firstElementChild.outerHTML !== tabs.outerHTML) {
+      tabs.replaceWith(fresh.firstElementChild);
+      el.querySelectorAll('[data-gt]').forEach((b) => (b.onclick = () => go({ folder: where().folder, m: b.dataset.gt })));
+    }
+  });
+}
+
+// ── against the base branch ──
+/** the open project's branch against its base (main), kept until git's state changes */
+let cmp = null;
+function compare(force = false) {
+  const sig = state.project + '|' + (state.git?.head || '') + '|' + (state.git?.changes.map((c) => c.path + c.state + (c.add ?? '') + (c.del ?? '')).join(',') || '');
+  if (!state.git) return Promise.resolve(null);
+  if (!force && cmp && cmp.sig === sig) return cmp.p;
+  const project = state.project;
+  const p = api('api/git/compare').then(
+    (data) => {
+      if (cmp?.sig === sig) cmp.data = data;
+      return data;
+    },
+    () => null,
+  );
+  cmp = { sig, project, p, data: cmp?.project === project ? cmp.data : null };
+  return p;
+}
+
+export async function renderBranch(el) {
+  if (!state.git) return noRepo(el);
+  const head = `<header class="head"><h2 class="page-title">${icon('diff')} Changes</h2>${branchHtml()}</header>`;
+  if (!cmp?.data || cmp.project !== state.project) el.innerHTML = `${head}${tabsHtml('branch')}<div class="skeleton" style="width:60%"></div>`;
+  const c = await compare();
+  if (where().m !== 'branch' || !el.isConnected) return;
+  if (!c) return void (el.innerHTML = `${head}${tabsHtml('branch')}<p class="note">Couldn't compare this branch.</p>`);
+  if (c.same || !c.base) {
+    el.innerHTML = `${head}${tabsHtml('branch')}<p class="empty">${c.base ? `This is <code>${esc(c.base)}</code> itself: nothing to compare it with. The Uncommitted tab shows what's changed here.` : 'There is no main branch to compare this one with.'}</p>`;
+    wireTabs(el);
+    return;
+  }
+  const w = where();
+  const all = w.show ? w.show === 'all' : c.files.length <= MAX_DIFFS;
+  const add = c.files.reduce((n, f) => n + (f.add || 0), 0),
+    del = c.files.reduce((n, f) => n + (f.del || 0), 0);
+  const summary = `<p class="meta hist-sum"><b>${esc(c.branch || 'This worktree')}</b> has ${c.ahead} commit${c.ahead === 1 ? '' : 's'} not on <code>${esc(c.base)}</code>${c.behind ? `, and ${c.behind} commit${c.behind === 1 ? '' : 's'} on <code>${esc(c.base)}</code> ${c.behind === 1 ? "isn't" : "aren't"} here yet` : ''}. Every file below differs from where it branched off (<code>${esc(c.mergeBase.slice(0, 7))}</code>), committed or not.</p>`;
+  const commitsHtml = c.commits.length
+    ? `<details class="inbox-done"${c.commits.length <= 8 ? ' open' : ''}><summary>${icon('clock', 15)} ${c.commits.length}${c.commits.length === 100 ? '+' : ''} commit${c.commits.length === 1 ? '' : 's'} on this branch</summary><div class="commits">${c.commits.map((x) => `<a class="commit" href="${esc(hrefFor(x.full))}"><code>${esc(x.hash)}</code><span class="subj">${esc(x.subject)}</span><span class="faint">${esc(x.author)} · ${ago(x.time)}</span></a>`).join('')}</div></details>`
+    : '';
+  el.innerHTML = `${head}${tabsHtml('branch')}${summary}${commitsHtml}
+  ${
+    c.files.length
+      ? `<div class="head"><span class="meta"><span class="plus">+${add}</span> <span class="minus">−${del}</span> in ${c.files.length} files</span><span class="grow"></span><button class="btn${all ? '' : ' on'}" data-cv="files">Files</button><button class="btn${all ? ' on' : ''}" data-cv="all">All diffs</button></div>
+  ${all ? '' : `<div class="rows">${c.files.slice(0, MAX_ROWS).map((f) => fileRow(f, '#', false)).join('')}</div>`}
+  ${all ? '<div id="all-diffs"></div>' : ''}`
+      : '<p class="empty">No file differs from where this branch started.</p>'
+  }`;
+  wireTabs(el);
+  el.querySelectorAll('[data-cv]').forEach((b) => (b.onclick = () => nav({ show: b.dataset.cv })));
+  el.querySelectorAll('.rows .row').forEach((r, i) => {
+    r.onclick = (e) => {
+      e.preventDefault();
+      pageTo('now', i);
+      const path = c.files[i].path;
+      nav({ show: 'all' });
+      requestAnimationFrame(() => el.querySelector(`#all-diffs .diff-file[data-path="${CSS.escape(path)}"]`)?.scrollIntoView({ block: 'start' }));
+    };
+  });
+  if (!all || !c.files.length) return;
+  pagedDiffs(el.querySelector('#all-diffs'), c.files, {
+    url: (f) => `api/git/compare-diff?base=${encodeURIComponent(c.mergeBase)}&p=${encodeURIComponent(f.path)}${f.from ? '&from=' + encodeURIComponent(f.from) : ''}`,
+    link: (f) => fileHref(f.path, { tab: 'diff' }),
+    comments: !state.info.readOnly,
+    key: 'now',
+    picture: (f) =>
+      isPic(f.path) && {
+        before: f.state === 'added' || f.state === 'new' ? '' : purl(`api/git/raw?p=${encodeURIComponent(f.from || f.path)}&rev=${c.mergeBase}`),
+        after: f.state === 'deleted' ? '' : rawUrl(f.path),
+      },
+  });
 }
 
 const noRepo = (el) => (el.innerHTML = '<p class="empty">This folder isn’t in a git repository, so there are no changes to show.</p>');

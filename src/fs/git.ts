@@ -270,11 +270,29 @@ export class Git {
     const raw = await this.git(['show', '-s', '--format=%H%x1f%h%x1f%an%x1f%ae%x1f%at%x1f%P%x1f%s%x1f%b', rev]);
     const [full = '', hash = '', author = '', email = '', time = '0', parents = '', subject = '', ...rest] = raw.replace(/\n$/, '').split('\x1f');
     const base = await this.parentOf(full);
+    const files = await this.diffFiles([base, full]);
+    return {
+      commit: { full, hash, author, email, time: Number(time) * 1000, parents: parents.split(' ').filter(Boolean), subject, body: rest.join('\x1f').trim() },
+      files,
+    };
+  }
+
+  /** one file's diff in a commit, against the commit's first parent (a rename needs its old path too) */
+  async commitFileDiff(rev: string, rel: string, fromRel?: string): Promise<string> {
+    const full = (await this.git(['rev-parse', '--verify', rev + '^{commit}'])).trim();
+    const base = await this.parentOf(full);
+    const paths = [this.repoPath(rel), ...(fromRel ? [this.repoPath(fromRel)] : [])];
+    return this.git(['diff', '--no-color', '-M', base, full, '--', ...paths]);
+  }
+
+  private async parentOf(full: string): Promise<string> {
+    return (await this.git(['rev-parse', '--verify', '-q', full + '^1']).catch(() => '')).trim() || EMPTY_TREE;
+  }
+
+  /** the files (in the served folder) that differ between two revisions, or a revision and the working tree */
+  private async diffFiles(range: string[]): Promise<CommitFile[]> {
     const scope = this.prefix ? ['--', this.prefix] : [];
-    const [names, nums] = await Promise.all([
-      this.git(['diff', '--name-status', '-z', '-M', base, full, ...scope]),
-      this.git(['diff', '--numstat', '-z', '-M', base, full, ...scope]),
-    ]);
+    const [names, nums] = await Promise.all([this.git(['diff', '--name-status', '-z', '-M', ...range, ...scope]), this.git(['diff', '--numstat', '-z', '-M', ...range, ...scope])]);
     const files: CommitFile[] = [];
     const recs = names.split('\0');
     for (let i = 0; i < recs.length; i++) {
@@ -288,7 +306,7 @@ export class Git {
       }
       const rel = this.fromRepo(file);
       if (rel === undefined) continue;
-      const state: FileState = s[0] === 'A' || s[0] === 'C' ? 'added' : s[0] === 'D' ? 'deleted' : s[0] === 'R' ? 'renamed' : 'modified';
+      const state: FileState = s[0] === 'A' || s[0] === 'C' ? 'added' : s[0] === 'D' ? 'deleted' : s[0] === 'R' ? 'renamed' : s[0] === 'U' ? 'conflict' : 'modified';
       const f: CommitFile = { path: rel, state };
       if (from) f.from = this.fromRepo(from) ?? from;
       files.push(f);
@@ -309,22 +327,67 @@ export class Git {
         f.del = Number(m[2]);
       }
     }
-    return {
-      commit: { full, hash, author, email, time: Number(time) * 1000, parents: parents.split(' ').filter(Boolean), subject, body: rest.join('\x1f').trim() },
-      files,
-    };
+    return files;
   }
 
-  /** one file's diff in a commit, against the commit's first parent (a rename needs its old path too) */
-  async commitFileDiff(rev: string, rel: string, fromRel?: string): Promise<string> {
-    const full = (await this.git(['rev-parse', '--verify', rev + '^{commit}'])).trim();
-    const base = await this.parentOf(full);
-    const paths = [this.repoPath(rel), ...(fromRel ? [this.repoPath(fromRel)] : [])];
-    return this.git(['diff', '--no-color', '-M', base, full, '--', ...paths]);
+  private async exists(rev: string): Promise<boolean> {
+    return this.git(['rev-parse', '--verify', '-q', rev + '^{commit}']).then(
+      () => true,
+      () => false,
+    );
   }
 
-  private async parentOf(full: string): Promise<string> {
-    return (await this.git(['rev-parse', '--verify', '-q', full + '^1']).catch(() => '')).trim() || EMPTY_TREE;
+  /**
+   * The branch everything is measured against: the remote's default branch (origin/HEAD), else the main worktree's
+   * branch, else main or master. Local names win over origin/… (worktrees branch off the local one).
+   */
+  async baseBranch(): Promise<string | undefined> {
+    const names: string[] = [];
+    const remote = (await this.git(['symbolic-ref', '-q', '--short', 'refs/remotes/origin/HEAD']).catch(() => '')).trim();
+    if (remote) names.push(remote.replace(/^origin\//, ''), remote);
+    const first = (await this.git(['worktree', 'list', '--porcelain']).catch(() => '')).split(/\r?\n\r?\n/)[0] ?? '';
+    const main = /^branch refs\/heads\/(.+)$/m.exec(first)?.[1]?.trim();
+    if (main) names.push(main);
+    names.push('main', 'master', 'origin/main', 'origin/master');
+    for (const n of names) if (await this.exists(n)) return n;
+    return undefined;
+  }
+
+  /**
+   * Everything this branch changed against the base branch: the commits since they parted, and every file that differs
+   * from where they parted (committed or not, new files too). Undefined base: nothing to compare with.
+   */
+  async compare(): Promise<BranchCompare> {
+    const [base, branch] = await Promise.all([this.baseBranch(), this.git(['rev-parse', '--abbrev-ref', 'HEAD']).then((b) => b.trim(), () => '')]);
+    const none: BranchCompare = { base: base ?? '', branch, same: true, mergeBase: '', ahead: 0, behind: 0, commits: [], files: [] };
+    if (!base || !(await this.hasHead())) return none;
+    if (base === branch || base === 'origin/' + branch) return none;
+    const mergeBase = (await this.git(['merge-base', base, 'HEAD']).catch(() => '')).trim();
+    if (!mergeBase) return { ...none, same: false };
+    const [counts, log, files, untracked] = await Promise.all([
+      this.git(['rev-list', '--left-right', '--count', base + '...HEAD']).catch(() => '0\t0'),
+      this.git(['log', '-n', '100', '--format=' + LOG_FORMAT, mergeBase + '..HEAD']).catch(() => ''),
+      this.diffFiles([mergeBase]),
+      this.git(['ls-files', '-o', '--exclude-standard', '-z', ...(this.prefix ? ['--', this.prefix] : [])]).catch(() => ''),
+    ]);
+    const [behind = 0, ahead = 0] = counts.trim().split(/\s+/).map(Number);
+    for (const p of untracked.split('\0')) {
+      const rel = p && this.fromRepo(p);
+      if (rel && !p.endsWith('/')) files.push({ path: rel, state: 'new' });
+    }
+    return { base, branch, same: false, mergeBase, ahead, behind, commits: parseLog(log), files };
+  }
+
+  /** one file's diff against where this branch parted from the base (a new file against nothing) */
+  async compareDiff(mergeBase: string, rel: string, fromRel?: string): Promise<string> {
+    const p = this.repoPath(rel);
+    const known = await this.git(['cat-file', '-e', mergeBase + ':' + p]).then(
+      () => true,
+      () => false,
+    );
+    const tracked = known || (await this.git(['ls-files', '--error-unmatch', '--', p]).then(() => true, () => false));
+    if (!tracked && !fromRel) return run(this.top, ['diff', '--no-index', '--no-color', '--', nullDevice(), p], [0, 1]);
+    return this.git(['diff', '--no-color', '-M', mergeBase, '--', p, ...(fromRel ? [this.repoPath(fromRel)] : [])]);
   }
 
   async userName(): Promise<string> {
@@ -393,6 +456,20 @@ export interface CommitFile {
   del?: number;
 }
 
+export interface BranchCompare {
+  /** the branch it's measured against ('' when there is none) */
+  base: string;
+  branch: string;
+  /** this is the base branch (or there's nothing to compare with) */
+  same: boolean;
+  /** the commit where they parted */
+  mergeBase: string;
+  ahead: number;
+  behind: number;
+  commits: Omit<LogEntry, 'state'>[];
+  files: CommitFile[];
+}
+
 export interface CommitInfo {
   commit: { full: string; hash: string; author: string; email: string; time: number; parents: string[]; subject: string; body: string };
   files: CommitFile[];
@@ -416,7 +493,7 @@ function parseLog(out: string): Omit<LogEntry, 'state'>[] {
 
 const nullDevice = () => (process.platform === 'win32' ? 'NUL' : '/dev/null');
 
-function run(cwd: string, args: string[], ok: number[] = [0]): Promise<string> {
+export function run(cwd: string, args: string[], ok: number[] = [0]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile('git', args, { cwd, maxBuffer: 64 * 1024 * 1024, windowsHide: true }, (err, stdout, stderr) => {
       const code = err && typeof (err as { code?: unknown }).code === 'number' ? Number((err as { code: number }).code) : 0;
