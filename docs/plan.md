@@ -191,3 +191,45 @@ Built:
 - A worktree nested in a project's folder is kept out of that project's git changes.
 - Notifications cover requests in found worktrees too (the CLI's notifier looks them up).
 - Not changed: requests made inside a worktree still live in its own `.hitl` (their file paths are the worktree's).
+
+## Decisions: rework questions (Phil, 2026-12-09)
+
+Phil's request: "Let's also add quick options to questions like:
+expand (more detail) or condense (less detail) or split or more options with an optional note. This should result in the question being updated or new ones etc - so the same set of questions should be reused until it's at the level of detail the user likes"
+
+Built:
+
+- **An answer status `rework`** with `rework: expand | condense | split | options` and the note in `note`
+  (`REWORKS`, `REWORK_TEXT`, `reworkHow` in `src/q/model.ts`). More options only for single, multi and rank.
+- **Who it waits on**: a rework's `rev` is the question's `look` (a fingerprint of everything shown: why, content,
+  labels, …, not only what `rev` covers), so any change the agent makes ends it. While the look is the same it counts as
+  done for the owner (`reworkPending`, summary `reworking`); once the question changes it's open again (`reworked`,
+  not `isStale`), and answering replaces it. `isDone(a, q)` takes the question for this.
+- **The agent**: news and `get_answers` show `(change the question first: more detail) — note: "…"` and a `do:` line
+  (update_question, or add_questions before + remove_questions to split); filter `rework` (CLI `--rework`); the summary
+  line counts them; the MCP instructions say to keep reworking in the same set. Waits (`all`, `ids`, `blocking`) wake
+  on a rework.
+- **The whole set**: a message on the set's thread with `rework` (the body is an optional note); the agent reads
+  `owner asks for the whole set: less detail — do: …`.
+- **The page**: a Rework button on each card opens the four choices and a note; a pending one shows "Waiting for the
+  agent" with Cancel; a changed one "Changed as you asked" with the request and the agent's ack note. A "Rework asked"
+  filter; "Rework the whole set" under the set; counts say "N being reworked" (set header, inbox).
+
+## Decisions: Watch (Phil, 2026-12-10)
+
+Phil's request: "Let's add new "Watch" functionality where when you select a project you can select a Watch page which does a file system watching bit of logic and presents a stream of the files being changed and the diff if it's an existing file. The page when you come to it should show changes uncommitted but ordered by the last modified tms of the file so it feels like it kept track of the stream. The diff of course I imagine can only be relative to what was committed last. Also have ability to comment on it or highlight lines etc like you have in normal changes view. Deletes should show up red, added green (and collapsed by default) etc. This is to watch the agent work!"
+
+Built:
+
+- **`p/<key>/api/git/watch`**: the uncommitted changes (git status, as Changes) each with `mtime` (a deleted file: its
+  nearest folder's), newest first; it keeps the project's file watcher on, which already marks git's state stale on
+  every save.
+- **The page** is a files-view mode, `#/p/<key>/files/?m=watch` (a Watch tab with the eye, and a tile on the project's
+  home), so line comments, ranges, file comments and threads are the Changes view's own (`client/src/watch.js`).
+  Each live change event updates the stream in place: new files arrive, a file saved again moves to the top and
+  flashes, files that are committed or reverted leave, and a commit made while watching is a marker with its hash,
+  message and file count. Times keep up ("just now", "2 min ago").
+- Modified files are amber and open; new files green, deleted red, both folded at first (your open/closed choice per
+  file is remembered for the tab's life). Pictures show before and now. The newest 60 files, then "Show all".
+- A diff isn't redrawn under a note being written; it catches up after.
+- On a narrower desktop the files view's tabs you're not on show only their icon, so the project's name keeps room.

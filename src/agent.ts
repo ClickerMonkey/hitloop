@@ -287,7 +287,7 @@ export function decisions(p: ProjectView, opts: { q?: string; limit?: number } =
     const af = p.questions.answers(id);
     for (const q of allQuestions(l.set)) {
       const a: Answer | undefined = af.answers[q.id];
-      if (!a || !isDone(a) || a.status === 'skipped') continue;
+      if (!a || !isDone(a, q) || a.status === 'skipped' || a.status === 'rework') continue;
       out.push({ at: a.at, kind: 'answer', request: id, requestTitle: l.set.title, id: q.id, subject: q.question, decision: answerText(q, a), ...(a.note ? { note: a.note } : {}) });
     }
   }

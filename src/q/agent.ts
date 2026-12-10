@@ -8,6 +8,10 @@ import {
   isStale,
   questionById,
   recommendationText,
+  REWORK_TEXT,
+  reworkHow,
+  reworkPending,
+  reworkSetHow,
   summarise,
   visibility,
   type Answer,
@@ -17,7 +21,7 @@ import {
   type Summary,
 } from './model.js';
 
-export const FILTERS = ['new', 'all', 'unacked', 'changed', 'blocking', 'open'] as const;
+export const FILTERS = ['new', 'all', 'unacked', 'changed', 'blocking', 'open', 'rework'] as const;
 export type Filter = (typeof FILTERS)[number];
 
 export interface AnswersQuery {
@@ -37,6 +41,7 @@ export function summaryLine(s: Summary): string {
   if (s.blocking) bits.push(`${s.blocking} blocking still open`);
   if (s.later) bits.push(`${s.later} for later`);
   if (s.changed) bits.push(`${s.changed} answered before the question changed`);
+  if (s.reworking) bits.push(`${s.reworking} to change before the owner answers (filter rework)`);
   if (s.unread) bits.push(`${s.unread} new answer${s.unread === 1 ? '' : 's'}`);
   if (s.unreadMessages) bits.push(`${s.unreadMessages} new message${s.unreadMessages === 1 ? '' : 's'} from the owner`);
   if (s.status === 'closed') bits.push('closed');
@@ -73,13 +78,15 @@ export function readAnswers(project: Questions, id: string, query: AnswersQuery 
       case 'all':
         return !!a || !!af.threads[qid]?.length;
       case 'unacked':
-        return !!a && isDone(a) && a.status !== 'skipped' && !a.ack;
+        return !!a && isDone(a, q) && a.status !== 'skipped' && a.status !== 'rework' && !a.ack;
+      case 'rework':
+        return !!q && reworkPending(q, a);
       case 'changed':
         return !!q && !!a && isStale(q, a);
       case 'blocking':
         return !!q && q.priority === 'blocking' && !!a;
       case 'open':
-        return !!q && vis.question(qid) && !isDone(a);
+        return !!q && vis.question(qid) && !isDone(a, q);
     }
   };
   const ordered: { qid: string; q: Question | undefined }[] = allQuestions(set).map((q) => ({ qid: q.id, q }));
@@ -108,12 +115,15 @@ export function readAnswers(project: Questions, id: string, query: AnswersQuery 
       continue;
     }
     if (a) lines.push(compactLine(q, label, a, !!q && !vis.question(qid)));
+    // the owner wants the question changed before answering it: say how
+    if (a && q && a.rework && reworkPending(q, a)) lines.push(`  do: ${reworkHow(a.rework, qid)}. Changing it sends it back to them; ack it with what you changed.`);
     else lines.push(qid === '' ? `- ${label}:` : `- ${label}: (not answered)`);
     if (a?.ack && filter !== 'new') lines.push(`  applied: ${a.ack.note || 'yes'}`);
     for (const m of af.threads[qid] ?? []) {
       if (filter === 'new' && m.seq <= af.readSeq) continue;
       if (m.quote) lines.push(`  ${m.from === 'owner' ? 'owner selected' : 'quoting'}: ${JSON.stringify(m.quote.length > 300 ? m.quote.slice(0, 297) + '…' : m.quote)}`);
-      lines.push(`  ${m.from === 'owner' ? 'owner says' : 'you said'}: ${JSON.stringify(m.body)}`);
+      if (m.rework) lines.push(`  owner asks for the whole set: ${REWORK_TEXT[m.rework]} — do: ${reworkSetHow(m.rework)}. Changed questions go back to them.`);
+      if (m.body.trim() || !m.rework) lines.push(`  ${m.from === 'owner' ? (m.rework ? 'owner adds' : 'owner says') : 'you said'}: ${JSON.stringify(m.body)}`);
     }
   }
   if (filter === 'new' && hits.length && !query.peek) {
@@ -200,13 +210,16 @@ function condition(set: QSet, af: AnswerFile, w: WaitOptions): boolean {
       return s.unread >= Math.max(1, w.count ?? 1);
     case 'blocking': {
       const vis = visibility(set, af.answers);
-      return !allQuestions(set).some((q) => q.priority === 'blocking' && vis.question(q.id) && !isDone(af.answers[q.id]));
+      return !allQuestions(set).some((q) => q.priority === 'blocking' && vis.question(q.id) && !isDone(af.answers[q.id], q));
     }
     case 'all':
       return s.toAnswer === 0;
     case 'ids': {
       const vis = visibility(set, af.answers);
-      return (w.ids ?? []).every((qid) => isDone(af.answers[qid]) || !vis.question(qid));
+      return (w.ids ?? []).every((qid) => {
+        const q = questionById(set, qid);
+        return !q || isDone(af.answers[qid], q) || !vis.question(qid);
+      });
     }
   }
 }

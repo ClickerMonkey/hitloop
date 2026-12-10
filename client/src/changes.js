@@ -306,7 +306,7 @@ function setFold(sec, shut) {
   } catch {}
 }
 
-function paintFileThreads(sec) {
+export function paintFileThreads(sec) {
   const path = sec.dataset.path;
   const folder = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
   const box = sec.querySelector('.fthreads');

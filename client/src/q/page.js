@@ -4,10 +4,10 @@ import { $, api, esc, store, toast, copy, debounce, ago } from '../util.js';
 import { state, projectOf } from '../state.js';
 import { icon } from '../icons.js';
 import { md, renderBlocks, modal } from './blocks.js';
-import { renderQuestion, draw, refreshTop, drawThread } from './question.js';
+import { renderQuestion, draw, refreshTop, drawThread, reworkForm } from './question.js';
 import { addSelectionTarget } from '../selcomment.js';
 import { closeButton } from '../close.js';
-import { visibility, summarise, allQuestions, isDone, isStale, recommendedAnswer, questionById } from '../../../src/q/model.ts';
+import { visibility, summarise, allQuestions, isDone as isDoneA, isStale, recommendedAnswer, questionById, reworkPending } from '../../../src/q/model.ts';
 
 let main = null;
 let view = null; // the open set
@@ -38,7 +38,7 @@ export const hueOfText = (t) => {
 
 export function setRow(key, s) {
   const chips = [
-    s.toAnswer ? `<span class="badge accent">${s.toAnswer} to answer</span>` : `<span class="badge ok">${icon('check', 13)}All answered</span>`,
+    s.toAnswer ? `<span class="badge accent">${s.toAnswer} to answer</span>` : s.reworking ? `<span class="badge">${icon('layers', 12)}${s.reworking} with the agent</span>` : `<span class="badge ok">${icon('check', 13)}All answered</span>`,
     s.blocking ? `<span class="badge danger">${icon('warning', 12)}${s.blocking} blocking</span>` : '',
     s.changed ? `<span class="badge warn">${s.changed} changed</span>` : '',
     s.later ? `<span class="badge">${s.later} later</span>` : '',
@@ -58,6 +58,7 @@ const FILTERS = [
   ['blocking', 'Blocking'],
   ['changed', 'Changed'],
   ['later', 'Later'],
+  ['rework', 'Rework asked'],
   ['done', 'Answered'],
   ['all', 'All'],
   ['hidden', 'Hidden'],
@@ -96,7 +97,7 @@ const shapeOf = (set) => JSON.stringify(set.sections.map((s) => [s.id, s.title, 
 function counts() {
   const set = view.data.set;
   const af = view.data.answers;
-  const c = { todo: 0, blocking: 0, changed: 0, later: 0, done: 0, all: 0, hidden: 0 };
+  const c = { todo: 0, blocking: 0, changed: 0, later: 0, rework: 0, done: 0, all: 0, hidden: 0 };
   for (const q of allQuestions(set)) for (const f of Object.keys(c)) if (matches(q, f)) c[f]++;
   return { c, summary: summarise(set, af) };
 }
@@ -108,15 +109,17 @@ function matches(q, f) {
   if (!visible) return false;
   switch (f) {
     case 'todo':
-      return !isDone(a) || isStale(q, a);
+      return !isDoneA(a, q) || isStale(q, a);
     case 'blocking':
-      return q.priority === 'blocking' && (!isDone(a) || isStale(q, a));
+      return q.priority === 'blocking' && (!isDoneA(a, q) || isStale(q, a));
     case 'changed':
       return isStale(q, a);
     case 'later':
       return a?.status === 'later';
+    case 'rework':
+      return reworkPending(q, a);
     case 'done':
-      return isDone(a);
+      return isDoneA(a, q) && !reworkPending(q, a);
     default:
       return true;
   }
@@ -135,6 +138,9 @@ function searchHit(q, s) {
 function computeShown() {
   view.shown = new Set(allQuestions(view.data.set).filter((q) => matches(q, view.filter) && searchHit(q, view.search)).map((q) => q.id));
 }
+
+/** a question (by id) needs nothing more from you */
+const doneId = (id) => isDoneA(view.data.answers.answers[id], questionById(view.data.set, id));
 
 const ctx = {
   answer: (qid) => view?.data.answers.answers[qid],
@@ -163,8 +169,8 @@ const ctx = {
     delete view.data.answers.answers[qid];
     afterChange(qid, { redraw: true });
   },
-  async message(qid, body, quote = '') {
-    const r = await api(`api/q/${encodeURIComponent(view.setId)}/message`, { method: 'POST', json: { id: qid, body, ...(quote ? { quote } : {}) } });
+  async message(qid, body, quote = '', rework = '') {
+    const r = await api(`api/q/${encodeURIComponent(view.setId)}/message`, { method: 'POST', json: { id: qid, body, ...(quote ? { quote } : {}), ...(rework ? { rework } : {}) } });
     (view.data.answers.threads[qid] ??= []).push(r.message);
     if (qid === '') paintWhole(true);
     else redrawCard(qid, { threadOpen: true });
@@ -282,14 +288,37 @@ function paintWhole(open = false) {
   const box = $('set-whole');
   if (!box || box.contains(document.activeElement)) return;
   const msgs = ctx.thread('');
+  // the whole set at once: more or less detail everywhere, smaller questions, more options
+  const reworkBtn = info.readOnly ? '' : `<button class="link-btn" data-whole-rework>${icon('layers', 14)} Rework the whole set</button>`;
+  const wireRework = () => {
+    const b = box.querySelector('[data-whole-rework]');
+    if (!b) return;
+    b.onclick = () => {
+      if (box.querySelector('.q-rework')) return box.querySelector('.q-rework').remove();
+      const form = reworkForm(
+        ['expand', 'condense', 'split', 'options'],
+        (kind, note) =>
+          ctx.message('', note, '', kind).then(() => {
+            form.remove();
+            paintWhole(true);
+            toast('Asked the agent');
+          }),
+        () => form.remove(),
+      );
+      b.after(form);
+      form.querySelector('[data-rw]')?.focus();
+    };
+  };
   if (!msgs.length && !open) {
-    box.innerHTML = info.readOnly ? '' : `<button class="link-btn" data-whole-open>${icon('chat', 14)} Write to the agent about the whole set</button>`;
+    box.innerHTML = info.readOnly ? '' : `<div class="whole-acts"><button class="link-btn" data-whole-open>${icon('chat', 14)} Write to the agent about the whole set</button>${reworkBtn}</div>`;
     const b = box.querySelector('[data-whole-open]');
     if (b) b.onclick = () => (paintWhole(true), box.querySelector('textarea')?.focus());
+    wireRework();
     return;
   }
-  box.innerHTML = `<h2 class="rv-h2">On the whole set</h2><div class="q-thread"></div>`;
+  box.innerHTML = `<h2 class="rv-h2">On the whole set</h2>${reworkBtn ? `<div class="whole-acts">${reworkBtn}</div>` : ''}<div class="q-thread"></div>`;
   drawThread(box.querySelector('.q-thread'), { id: '' }, ctx);
+  wireRework();
 }
 
 function paintTools() {
@@ -396,7 +425,7 @@ function menu(anchor, recs) {
 
 /** unanswered visible questions that have a recommendation */
 function acceptable(qs) {
-  return qs.filter((q) => view.vis.question(q.id) && !isDone(view.data.answers.answers[q.id]) && recommendedAnswer(q));
+  return qs.filter((q) => view.vis.question(q.id) && !isDoneA(view.data.answers.answers[q.id], q) && recommendedAnswer(q));
 }
 
 async function acceptRecommended(qs) {
@@ -463,7 +492,7 @@ function paintSectionTools(sid) {
   if (!tools) return;
   const s = view.data.set.sections.find((x) => x.id === sid);
   const vis = s.questions.filter((q) => view.vis.question(q.id));
-  const done = vis.filter((q) => isDone(view.data.answers.answers[q.id])).length;
+  const done = vis.filter((q) => isDoneA(view.data.answers.answers[q.id], q)).length;
   const recs = acceptable(s.questions).length;
   const pct = vis.length ? (done / vis.length) * 100 : 0;
   tools.innerHTML = `<span class="sec-count"><span class="mini-bar"><span style="width:${pct}%"></span></span>${done} of ${vis.length}</span>${recs && !info.readOnly ? `<button class="ghost-btn" data-accept>${icon('sparkles', 15)}Take ${recs === 1 ? 'the recommendation' : `all ${recs} recommendations`}</button>` : ''}`;
@@ -474,7 +503,7 @@ function paintSectionTools(sid) {
 function emptyText() {
   const { summary } = counts();
   if (view.search) return `<div class="empty"><p>No questions match “${esc(view.search)}”.</p></div>`;
-  if (view.filter === 'todo') return `<div class="empty done-all"><div class="big-check">${icon('check', 44)}<i></i><i></i><i></i><i></i><i></i><i></i></div><h2>All answered</h2><p>${summary.done} of ${summary.visible} questions answered. The agent picks them up from here.</p></div>`;
+  if (view.filter === 'todo') return `<div class="empty done-all"><div class="big-check">${icon('check', 44)}<i></i><i></i><i></i><i></i><i></i><i></i></div><h2>${summary.reworking ? 'Nothing to answer right now' : 'All answered'}</h2><p>${summary.reworking ? `${summary.reworking} question${summary.reworking === 1 ? ' is' : 's are'} with the agent to rework; ${summary.reworking === 1 ? 'it comes' : 'they come'} back here when changed.` : `${summary.done} of ${summary.visible} questions answered. The agent picks them up from here.`}</p></div>`;
   return `<div class="empty"><p>Nothing here.</p></div>`;
 }
 
@@ -583,19 +612,21 @@ function patchList(changed) {
 
 function paintProgress() {
   const { c, summary } = counts();
-  const pct = summary.visible ? (summary.done / summary.visible) * 100 : 0;
+  const answered = summary.done - summary.reworking;
+  const pct = summary.visible ? (answered / summary.visible) * 100 : 0;
   const bar = document.querySelector('.tools-progress span');
   if (bar) bar.style.width = pct + '%';
   const r = $('hero-ring');
-  if (r) r.innerHTML = ring(summary.done, summary.visible, 64);
+  if (r) r.innerHTML = ring(answered, summary.visible, 64);
   const stats = $('hero-stats');
   if (stats)
     stats.innerHTML = [
-      `<span class="stat"><b>${summary.done}</b> of ${summary.visible} answered</span>`,
+      `<span class="stat"><b>${summary.done - summary.reworking}</b> of ${summary.visible} answered</span>`,
+      summary.reworking ? `<span class="badge warn">${summary.reworking} being reworked</span>` : '',
       summary.blocking ? `<span class="badge danger">${icon('warning', 12)}${summary.blocking} blocking</span>` : '',
       summary.changed ? `<span class="badge warn">${summary.changed} changed</span>` : '',
       summary.later ? `<span class="badge">${summary.later} for later</span>` : '',
-      !summary.toAnswer && summary.visible ? `<span class="badge ok">${icon('check', 12)}All answered</span>` : '',
+      !summary.toAnswer && !summary.reworking && summary.visible ? `<span class="badge ok">${icon('check', 12)}All answered</span>` : '',
     ].join('');
   document.title = `${summary.toAnswer ? `(${summary.toAnswer}) ` : ''}${view.data.set.title} · hitl`;
   for (const b of document.querySelectorAll('[data-filter]')) {
@@ -708,7 +739,7 @@ function paintCardNav() {
   const nav = $('card-nav');
   if (!nav) return;
   const n = view.order.length;
-  const todo = view.order.filter((id) => !isDone(view.data.answers.answers[id])).length;
+  const todo = view.order.filter((id) => !doneId(id)).length;
   const pct = n ? ((view.index + 1) / n) * 100 : 0;
   nav.innerHTML = `<button class="nav-btn" data-nav="-1" aria-label="Back" ${view.index <= 0 ? 'disabled' : ''}>${icon('chevron-left', 22)}</button><span class="card-pos"><span><b>${n ? view.index + 1 : 0}</b> / ${n}</span><span class="mini-bar"><span style="width:${pct}%"></span></span><small>${todo} to answer</small></span><button class="nav-btn primary" data-nav="1" ${view.index >= n - 1 ? 'disabled' : ''}><span>Next</span>${icon('chevron-right', 20)}</button>`;
   nav.querySelectorAll('[data-nav]').forEach((b) => (b.onclick = () => (b.dataset.nav === '1' ? nextCard() : prevCard())));
@@ -717,7 +748,7 @@ function paintCardNav() {
 /** the next card; after a pick, the next one still to answer */
 function nextCard(unanswered = false) {
   let i = view.index + 1;
-  if (unanswered) while (i < view.order.length && isDone(view.data.answers.answers[view.order[i]])) i++;
+  if (unanswered) while (i < view.order.length && doneId(view.order[i])) i++;
   if (i >= view.order.length) i = view.index + 1;
   if (i < view.order.length) showCard(i);
   else toast('That was the last one');

@@ -40,6 +40,16 @@ Each question: a stable `id`, a short `question`, `options` (each with a `descri
 start `"hidden": true` and an option `"shows": ["their-id"]`. Show files, code, diffs, diagrams and HTML mockups as
 `content` blocks rather than long prose.
 
+### When they ask you to rework a question
+
+Instead of answering, the user can ask for a question to change first: **more detail**, **less detail**, **split it**
+into smaller questions, or **more options**, with an optional note; or the same for **the whole set**. `news` (and
+`get_answers` with filter `rework`) shows each one with how to do it. Change it in the same set, keeping ids where you
+can: `update_question` for more or less detail and more options (a longer `why`, `content` blocks, clearer
+option descriptions count); to split, `add_questions` with `before: "<id>"` and then `remove_questions`. The changed
+question goes back to the user; `ack` it with what you changed. Keep going until the detail is how they like it, and
+write the next sets that way.
+
 ### Secrets (API keys, tokens, passwords)
 
 Never ask for a secret in chat, in a `text` question or in a message, and never put one in a question,

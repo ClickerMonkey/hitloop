@@ -22,7 +22,7 @@ export const INSTRUCTIONS = `hitl (Human In The Loop) puts things in front of th
 - you need an API key, token or password: never ask in chat; add_questions with type "secret" and secret {file, name} (a gitignored env file in the project). The hub writes the value into that file; you only see that it arrived and its length.
 - you want to tell the user something that needs no answer form (it's done, you're stuck, a heads-up), on a file or lines or nothing in particular: send_message. It reaches their phone; their replies come back in news.
 Then give the user the link from the result (get_link gives it again). Keep working on what doesn't depend on the answer. To wait, prefer running \`npx hitloop wait --any\` (or \`--done <id>\`) in the background: it exits, and wakes you, when the user has said something. The wait tool blocks for at most a few minutes.
-Read only what's new with news: answers, verdicts, comments on lines and marked picture areas, and notes the user wrote on files (or anywhere). Apply them, then ack (answers and verdicts) or resolve (comments and notes) with a short note the user sees. Put the user's words into docs word for word. decisions searches what they decided before: check it before asking again.
+Read only what's new with news: answers, verdicts, comments on lines and marked picture areas, and notes the user wrote on files (or anywhere). Apply them, then ack (answers and verdicts) or resolve (comments and notes) with a short note the user sees. Instead of answering, the user may ask you to rework a question (more detail, less detail, split it, more options, with a note) or the whole set: change the questions in the same set (update_question, or add_questions with before + remove_questions to split) and they go back to the user; keep doing that until the detail is how they like it. Put the user's words into docs word for word. decisions searches what they decided before: check it before asking again.
 Say who's asking with "from" (your session's name or branch). The hitl CLI does all of this too, plus serving and setup: \`npx hitloop --help\` lists every command and option; check it instead of guessing.`;
 
 type Json = Record<string, unknown>;
@@ -425,7 +425,7 @@ const tools: Tool[] = [
   {
     name: 'get_answers',
     description:
-      'Read one set\'s answers, compactly: "id (question): answer — note" per line. filter: new (the default: answers and messages since you last read; marks them read unless peek), all, unacked, changed (answered before the question changed), blocking, open (still to answer, with recommendations). Page with limit/offset. format: "json" for full records. (news covers every set at once.)',
+      'Read one set\'s answers, compactly: "id (question): answer — note" per line. filter: new (the default: answers and messages since you last read; marks them read unless peek), all, unacked, changed (answered before the question changed), blocking, open (still to answer, with recommendations), rework (questions the user wants changed before answering: more detail, less detail, split, more options; each line says how). Page with limit/offset. format: "json" for full records. (news covers every set at once.)',
     inputSchema: {
       type: 'object',
       required: ['set'],

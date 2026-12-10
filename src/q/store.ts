@@ -12,6 +12,9 @@ import { checkSecretTarget, receipt, writeSecretFile } from './secret.js';
 import {
   SET_ID,
   allQuestions,
+  isDone,
+  REWORKS,
+  type Rework,
   answersMarkdown,
   checkAnswer,
   emptyAnswers,
@@ -177,7 +180,8 @@ export class Questions {
     if (!checked.ok) throw new StoreError(checked.error);
     return this.mutateAnswers(id, (af) => {
       const prev = af.answers[qid];
-      const a: Answer = { ...checked.answer, rev: q.rev, at: new Date().toISOString(), seq: ++af.seq };
+      // a rework waits for any change to what's shown (more detail is often just a longer why)
+      const a: Answer = { ...checked.answer, rev: checked.answer.status === 'rework' ? q.look : q.rev, at: new Date().toISOString(), seq: ++af.seq };
       // the agent's "applied" note stays only while the answer says the same thing
       if (prev?.ack && same(prev, a)) a.ack = prev.ack;
       af.answers[qid] = a;
@@ -240,7 +244,7 @@ export class Questions {
       const taken: string[] = [];
       for (const qid of qids) {
         const q = questionById(l.set, qid);
-        if (!q || (af.answers[qid] && af.answers[qid]?.status !== 'later')) continue;
+        if (!q || isDone(af.answers[qid], q)) continue;
         const rec = recommendedAnswer(q);
         if (!rec) continue;
         const checked = checkAnswer(q, rec);
@@ -254,12 +258,14 @@ export class Questions {
 
   /** A message on a question's thread ("" for the whole set), from the owner (the page) or the agent; quote: the
    * text the owner selected and wrote about. */
-  message(id: string, qid: string, from: Message['from'], body: string, quote = ''): Message {
+  message(id: string, qid: string, from: Message['from'], body: string, quote = '', rework = ''): Message {
     const l = this.mustLoad(id);
     if (qid && !questionById(l.set, qid)) throw new StoreError(`No question "${qid}" in "${id}"`);
-    if (!body.trim()) throw new StoreError('The message is empty');
+    // a rework on the whole set (from the owner): every question should change this way, the body is an optional note
+    if (rework && (qid || from !== 'owner' || !(REWORKS as readonly string[]).includes(rework))) throw new StoreError(`A rework of the whole set is one of ${REWORKS.join(', ')}`);
+    if (!body.trim() && !rework) throw new StoreError('The message is empty');
     return this.mutateAnswers(id, (af) => {
-      const m: Message = { from, body: body.slice(0, 20000), ...(quote.trim() ? { quote: quote.trim().slice(0, 4000) } : {}), at: new Date().toISOString(), seq: ++af.seq };
+      const m: Message = { from, body: body.slice(0, 20000), ...(rework ? { rework: rework as Rework } : {}), ...(quote.trim() ? { quote: quote.trim().slice(0, 4000) } : {}), at: new Date().toISOString(), seq: ++af.seq };
       (af.threads[qid] ??= []).push(m);
       return m;
     });
@@ -476,7 +482,7 @@ function slugOf(s: string): string {
 }
 
 function same(a: Answer, b: Answer): boolean {
-  const pick = (x: Answer) => JSON.stringify([x.status, x.picked ?? [], x.other ?? '', x.text ?? '', x.number ?? null, x.order ?? [], x.note ?? '', x.secret?.fingerprint ?? '']);
+  const pick = (x: Answer) => JSON.stringify([x.status, x.rework ?? '', x.picked ?? [], x.other ?? '', x.text ?? '', x.number ?? null, x.order ?? [], x.note ?? '', x.secret?.fingerprint ?? '']);
   return pick(a) === pick(b);
 }
 

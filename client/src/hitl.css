@@ -1913,3 +1913,19 @@ body {
   color: var(--accent);
   border-style: dashed;
 }
+
+/* the files view's bar is full (tabs, branch, search): on a narrower desktop the tabs you're not on show their icon only,
+   so the project's name keeps room */
+@media (min-width: 760px) and (max-width: 1400px) {
+  body[data-view='files'] .nav-tab:not(.on) .tab-label,
+  body[data-view='changes'] .nav-tab:not(.on) .tab-label {
+    display: none;
+  }
+  body[data-view='files'] .nav-tab:not(.on),
+  body[data-view='changes'] .nav-tab:not(.on) {
+    padding: 0 8px;
+  }
+}
+.proj-pick .proj-label {
+  min-width: 8ch;
+}

@@ -197,6 +197,8 @@ export interface Question {
   secret?: SecretTarget;
   /** a fingerprint of what was asked: an answer given to another fingerprint is "changed" */
   rev: string;
+  /** a fingerprint of everything shown (why, content, labels…): a rework is done once this changes */
+  look: string;
   /** position in the set (0-based) */
   index: number;
 }
@@ -231,12 +233,59 @@ export interface Normalised {
 
 // ── answers ──
 
-export const STATUSES = ['answered', 'delegated', 'skipped', 'later'] as const;
+export const STATUSES = ['answered', 'delegated', 'skipped', 'later', 'rework'] as const;
 export type AnswerStatus = (typeof STATUSES)[number];
 
+/**
+ * Instead of answering, the owner asks the agent to change the question: more detail, less detail, split it into
+ * smaller ones, or more options (with an optional note). The set is reused: the agent changes the question in place and
+ * it comes back to be answered.
+ */
+export const REWORKS = ['expand', 'condense', 'split', 'options'] as const;
+export type Rework = (typeof REWORKS)[number];
+
+/** what the owner asked for, in words */
+export const REWORK_TEXT: Record<Rework, string> = {
+  expand: 'more detail',
+  condense: 'less detail',
+  split: 'split it into smaller questions',
+  options: 'more options',
+};
+
+/** how the agent does it, for one question */
+export function reworkHow(kind: Rework, qid: string): string {
+  switch (kind) {
+    case 'expand':
+      return `rewrite it with more detail (more context in why and content, what each option means and leads to, an example): update_question "${qid}", same id`;
+    case 'condense':
+      return `rewrite it shorter and plainer (fewer words, fewer or merged options, the gist up front): update_question "${qid}", same id`;
+    case 'split':
+      return `replace it with a few smaller questions: add_questions with before "${qid}", then remove_questions ["${qid}"]`;
+    case 'options':
+      return `give it more options (keep the good ones, add the ones it's missing; allowOther if it helps): update_question "${qid}" with the longer options list`;
+  }
+}
+
+/** how the agent does it, for every question in the set */
+export function reworkSetHow(kind: Rework): string {
+  switch (kind) {
+    case 'expand':
+      return 'rewrite the open questions with more detail (update_question each, same ids)';
+    case 'condense':
+      return 'rewrite the open questions shorter and plainer, merging any that overlap (update_question / remove_questions)';
+    case 'split':
+      return 'break the broad open questions into smaller ones (add_questions with before, then remove_questions the originals)';
+    case 'options':
+      return 'give the open choice questions more options (update_question each)';
+  }
+}
+
 export interface Answer {
-  /** answered; delegated ("you decide": take the recommendation); skipped; later (ask again) */
+  /** answered; delegated ("you decide": take the recommendation); skipped; later (ask again); rework (change the
+   * question first: see rework) */
   status: AnswerStatus;
+  /** status rework: what to change (the note says more) */
+  rework?: Rework;
   /** picked option ids (single, multi, yesno) */
   picked?: string[];
   /** the picked options' labels, as they read when picked */
@@ -251,7 +300,7 @@ export interface Answer {
   /** a secret's receipt (never the value): it was written to file as name, this long; fingerprint is the first 8 hex
    * characters of its SHA-256, only for telling whether two answers were the same value */
   secret?: SecretReceipt;
-  /** the question's fingerprint when it was answered */
+  /** the question's fingerprint when it was answered (a rework: its look, everything shown) */
   rev: string;
   at: string;
   seq: number;
@@ -269,6 +318,8 @@ export interface SecretReceipt {
 export interface Message {
   from: 'owner' | 'agent';
   body: string;
+  /** on the whole set: the owner asks for every question to change this way */
+  rework?: Rework;
   /** the text the human selected and wrote about (a bit of the question, its content, or the set's intro) */
   quote?: string;
   at: string;
@@ -579,9 +630,11 @@ export function normalise(id: string, input: unknown): Normalised {
         tags: Array.isArray(qi.tags) ? qi.tags.map(String) : [],
         ...(secret ? { secret } : {}),
         rev: '',
+        look: '',
         index: index++,
       };
       q.rev = fingerprint(q);
+      q.look = lookOf(q);
       section.questions.push(q);
     });
     set.sections.push(section);
@@ -629,6 +682,12 @@ function revealers(set: QSet): Set<string> {
   return r;
 }
 
+/** everything about a question that the owner sees */
+export function lookOf(q: Question): string {
+  const { rev: _r, look: _l, index: _i, section: _s, ...shown } = q;
+  return hash(JSON.stringify(shown));
+}
+
 export function fingerprint(q: Pick<Question, 'question' | 'type' | 'options' | 'min' | 'max' | 'secret'>): string {
   // a secret's target is part of what was asked: moving it means the value has to be sent again
   const target = q.secret ? [q.secret.file, q.secret.name] : [];
@@ -655,10 +714,15 @@ export function effectivePicks(q: Question, a: Answer | undefined): string[] {
 }
 
 /** An answer counts as done when answered, delegated or skipped ("later" is still to do). */
-export const isDone = (a: Answer | undefined) => !!a && a.status !== 'later';
+export const isDone = (a: Answer | undefined, q?: Pick<Question, 'look'>) => !!a && a.status !== 'later' && !(a.status === 'rework' && (!q || a.rev !== q.look));
+
+/** The owner asked for the question to change, and it hasn't yet: waiting on the agent. */
+export const reworkPending = (q: Pick<Question, 'look'>, a: Answer | undefined) => !!a && a.status === 'rework' && a.rev === q.look;
+/** The owner asked for the question to change, and it has: it's open to be answered again. */
+export const reworked = (q: Pick<Question, 'look'>, a: Answer | undefined) => !!a && a.status === 'rework' && a.rev !== q.look;
 
 /** The answer was given to an earlier version of the question. */
-export const isStale = (q: Question, a: Answer | undefined) => !!a && a.status !== 'skipped' && a.rev !== q.rev;
+export const isStale = (q: Pick<Question, 'rev'>, a: Answer | undefined) => !!a && a.status !== 'skipped' && a.status !== 'rework' && a.rev !== q.rev;
 
 // ── visibility ──
 
@@ -694,7 +758,7 @@ export function visibility(set: QSet, answers: Record<string, Answer>): Visibili
     const q = qs.get(c.question);
     if (!q || !visibleQ(c.question)) return false;
     const a = answers[c.question];
-    const done = !!a && a.status !== 'later' && a.status !== 'skipped';
+    const done = !!a && a.status !== 'later' && a.status !== 'skipped' && a.status !== 'rework';
     if (c.answered !== undefined && c.answered !== done) return false;
     const picks = effectivePicks(q, a);
     if (c.any && !c.any.some((o) => picks.includes(o))) return false;
@@ -752,6 +816,8 @@ export interface Summary {
   blocking: number;
   later: number;
   changed: number;
+  /** questions the owner asked the agent to change (still waiting on it) */
+  reworking: number;
   /** answers the agent hasn't read yet */
   unread: number;
   /** owner messages the agent hasn't read yet */
@@ -769,6 +835,7 @@ export function summarise(set: QSet, af: AnswerFile, errors = 0): Summary {
     blocking = 0,
     later = 0,
     changed = 0,
+    reworking = 0,
     unread = 0,
     unacked = 0;
   const qs = allQuestions(set);
@@ -777,17 +844,18 @@ export function summarise(set: QSet, af: AnswerFile, errors = 0): Summary {
     if (a && a.seq > af.readSeq) unread++;
     if (!vis.question(q.id)) continue;
     visible++;
-    if (isDone(a)) done++;
+    if (isDone(a, q)) done++;
     else if (q.priority === 'blocking') blocking++;
     if (a?.status === 'later') later++;
     if (isStale(q, a)) changed++;
-    if (isDone(a) && a?.status !== 'skipped' && !a?.ack) unacked++;
+    if (reworkPending(q, a)) reworking++;
+    if (isDone(a, q) && a?.status !== 'skipped' && a?.status !== 'rework' && !a?.ack) unacked++;
   }
   let unreadMessages = 0;
   for (const list of Object.values(af.threads)) for (const m of list) if (m.from === 'owner' && m.seq > af.readSeq) unreadMessages++;
   let updated = set.updated;
   for (const a of Object.values(af.answers)) if (a.at > updated) updated = a.at;
-  return { id: set.id, kind: 'questions' as const, title: set.title, from: set.from, status: set.status, total: qs.length, visible, done, toAnswer: visible - done, blocking, later, changed, unread, unreadMessages, unacked, updated, errors };
+  return { id: set.id, kind: 'questions' as const, title: set.title, from: set.from, status: set.status, total: qs.length, visible, done, toAnswer: visible - done, blocking, later, changed, reworking, unread, unreadMessages, unacked, updated, errors };
 }
 
 // ── answers as text ──
@@ -800,6 +868,9 @@ export function answerText(q: Question | undefined, a: Answer): string {
       break;
     case 'later':
       parts.push('(later)');
+      break;
+    case 'rework':
+      parts.push(`(change the question first: ${a.rework ? REWORK_TEXT[a.rework] : 'rework it'})`);
       break;
     case 'delegated': {
       const rec = q ? recommendationText(q) : '';
@@ -833,7 +904,7 @@ export function recommendationText(q: Question): string {
 
 /** A short line for the agent: `id: answer — note: "…"` (with flags). */
 export function compactLine(q: Question | undefined, id: string, a: Answer, hidden = false): string {
-  const flags = [hidden ? 'now hidden' : '', q && isStale(q, a) ? 'question changed since' : '', !q ? 'question removed' : ''].filter(Boolean);
+  const flags = [hidden ? 'now hidden' : '', q && isStale(q, a) ? 'question changed since' : '', q && reworked(q, a) ? 'you changed it since: waiting for a new answer' : '', !q && a.status !== 'rework' ? 'question removed' : '', !q && a.status === 'rework' ? 'removed (done)' : ''].filter(Boolean);
   const note = a.note?.trim() ? ` — note: ${JSON.stringify(a.note.trim())}` : '';
   return `- ${id}: ${answerText(q, a)}${note}${flags.length ? ` [${flags.join(', ')}]` : ''}`;
 }
@@ -885,6 +956,7 @@ export function answersMarkdown(set: QSet, af: AnswerFile): string {
 
 export interface AnswerInput {
   status?: AnswerStatus;
+  rework?: string;
   picked?: string[];
   other?: string;
   text?: string;
@@ -899,6 +971,12 @@ export function checkAnswer(q: Question, input: AnswerInput): { ok: true; answer
   const out: Omit<Answer, 'at' | 'seq' | 'rev'> = { status };
   const note = typeof input.note === 'string' ? input.note.slice(0, 20000) : '';
   if (note.trim()) out.note = note;
+  if (status === 'rework') {
+    if (!(REWORKS as readonly string[]).includes(String(input.rework))) return { ok: false, error: `Rework is one of ${REWORKS.join(', ')}` };
+    if (input.rework === 'options' && !['single', 'multi', 'rank'].includes(q.type)) return { ok: false, error: 'Only a question with options can get more' };
+    out.rework = input.rework as Rework;
+    return { ok: true, answer: out };
+  }
   if (q.type === 'secret') {
     // the value never goes through here (it isn't stored): the hub writes it with its own endpoint
     delete out.note;

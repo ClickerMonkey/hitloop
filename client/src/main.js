@@ -2,7 +2,7 @@
 // files, its notes and decisions, a question set and a review.
 //   #/                          everything waiting on you, every project
 //   #/p/<key>                   one project's inbox
-//   #/p/<key>/files/<folder>?…  its files (open, search, changes, history)
+//   #/p/<key>/files/<folder>?…  its files (open, search, changes, history, watch: ?m=watch)
 //   #/p/<key>/notes             your notes for the agent
 //   #/p/<key>/decisions         what you decided
 //   #/p/<key>/q/<set>[/<id>]    a question set
@@ -39,7 +39,7 @@ function parse() {
   const key = parts[1];
   const sec = parts[2] || '';
   const q = new URLSearchParams(qs);
-  if (sec === 'files') return { page: where().m === 'changes' || where().m === 'history' || where().m === 'branch' ? 'changes' : 'files', key };
+  if (sec === 'files') return { page: where().m === 'changes' || where().m === 'history' || where().m === 'branch' || where().m === 'watch' ? 'changes' : 'files', key };
   if (sec === 'q' && parts[3]) return { page: 'questions', key, id: parts[3], focus: parts[4] || '' };
   if (sec === 'r' && parts[3]) return { page: 'review', key, id: parts[3], focus: parts[4] || '' };
   if (sec === 'notes') return { page: 'notes', key, filter: q.get('f') || '' };
@@ -172,8 +172,8 @@ function paintChrome() {
   }
   $('tabs').hidden = !p;
   const tabFor = { inbox: 'inbox', project: 'inbox', files: 'files', changes: 'changes', notes: 'notes', decisions: 'decisions', questions: 'inbox', review: 'inbox' };
-  const on = tabFor[current.page] || '';
-  const hrefs = { inbox: `#/p/${k}`, files: `#/p/${k}/files/`, changes: `#/p/${k}/files/?m=changes`, notes: `#/p/${k}/notes`, decisions: `#/p/${k}/decisions` };
+  const on = current.page === 'changes' && where().m === 'watch' ? 'watch' : tabFor[current.page] || '';
+  const hrefs = { inbox: `#/p/${k}`, files: `#/p/${k}/files/`, changes: `#/p/${k}/files/?m=changes`, watch: `#/p/${k}/files/?m=watch`, notes: `#/p/${k}/notes`, decisions: `#/p/${k}/decisions` };
   for (const a of $('tabs').querySelectorAll('[data-tab]')) {
     a.href = hrefs[a.dataset.tab];
     a.classList.toggle('on', a.dataset.tab === on);
@@ -430,8 +430,12 @@ async function boot() {
   $('notify-btn').innerHTML = icon('bell');
   listenForTaps();
   $('proj-caret').innerHTML = icon('chevron-down', 14);
-  const tabIcons = { inbox: 'home', files: 'folder', changes: 'diff', notes: 'chat', decisions: 'check' };
-  for (const a of $('tabs').querySelectorAll('[data-tab]')) a.querySelector('.tab-ic').innerHTML = icon(tabIcons[a.dataset.tab], 18);
+  const tabIcons = { inbox: 'home', files: 'folder', changes: 'diff', watch: 'eye', notes: 'chat', decisions: 'check' };
+  for (const a of $('tabs').querySelectorAll('[data-tab]')) {
+    a.querySelector('.tab-ic').innerHTML = icon(tabIcons[a.dataset.tab], 18);
+    // their names when only the icon shows (a narrower desktop in the files view)
+    a.title ||= a.querySelector('.tab-label').textContent;
+  }
   $('settings-btn').onclick = settingsPanel;
   $('proj').onclick = projectMenu;
   // the Files tab again: back to the top folder

@@ -48,9 +48,10 @@ function reviewRow(p, s, showProject) {
 
 function questionsRow(p, s, showProject) {
   const chips = [
-    s.toAnswer ? `<span class="badge accent">${s.toAnswer} to answer</span>` : `<span class="badge ok">${icon('check', 13)}All answered</span>`,
+    s.toAnswer ? `<span class="badge accent">${s.toAnswer} to answer</span>` : s.reworking ? '' : `<span class="badge ok">${icon('check', 13)}All answered</span>`,
     s.blocking ? `<span class="badge danger">${icon('warning', 12)}${s.blocking} blocking</span>` : '',
     s.changed ? `<span class="badge warn">${s.changed} changed</span>` : '',
+    s.reworking ? `<span class="badge">${icon('layers', 12)}${s.reworking} being reworked</span>` : '',
     s.later ? `<span class="badge">${s.later} later</span>` : '',
     s.errors ? `<span class="badge danger">${s.errors} errors in the file</span>` : '',
   ].join('');
@@ -104,7 +105,7 @@ export function renderInbox(el, key = '') {
 
 function projectLinks(p) {
   const k = encodeURIComponent(p.key);
-  return `<nav class="proj-links"><a class="tile" href="#/p/${k}/files/">${icon('folder', 20)}<b>Files</b><span class="faint">Browse &amp; search</span></a><a class="tile" href="#/p/${k}/files/?m=changes">${icon('diff', 20)}<b>Changes</b><span class="faint">Since last commit</span></a>${p.worktree && !p.worktree.main && p.worktree.parent !== p.key ? `<a class="tile" href="#/p/${k}/files/?m=branch">${icon('git-branch', 20)}<b>Branch</b><span class="faint">Changed vs main</span></a>` : ''}<a class="tile" href="#/p/${k}/notes">${icon('chat', 20)}<b>Notes</b><span class="faint">${p.notes.open ? `${p.notes.open} open` : 'You &amp; the agent'}</span></a><a class="tile" href="#/p/${k}/decisions">${icon('check', 20)}<b>Decisions</b><span class="faint">What you decided</span></a></nav>`;
+  return `<nav class="proj-links"><a class="tile" href="#/p/${k}/files/">${icon('folder', 20)}<b>Files</b><span class="faint">Browse &amp; search</span></a><a class="tile" href="#/p/${k}/files/?m=changes">${icon('diff', 20)}<b>Changes</b><span class="faint">Since last commit</span></a><a class="tile" href="#/p/${k}/files/?m=watch">${icon('eye', 20)}<b>Watch</b><span class="faint">Changes as they happen</span></a>${p.worktree && !p.worktree.main && p.worktree.parent !== p.key ? `<a class="tile" href="#/p/${k}/files/?m=branch">${icon('git-branch', 20)}<b>Branch</b><span class="faint">Changed vs main</span></a>` : ''}<a class="tile" href="#/p/${k}/notes">${icon('chat', 20)}<b>Notes</b><span class="faint">${p.notes.open ? `${p.notes.open} open` : 'You &amp; the agent'}</span></a><a class="tile" href="#/p/${k}/decisions">${icon('check', 20)}<b>Decisions</b><span class="faint">What you decided</span></a></nav>`;
 }
 
 // ── the decision log ──

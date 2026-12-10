@@ -1000,6 +1000,7 @@
 }
 .text-in,
 .q-note textarea,
+.q-rework textarea,
 .msg-form textarea,
 .num-row input[type='number'] {
   width: 100%;
@@ -1013,6 +1014,7 @@
 }
 .text-in:focus,
 .q-note textarea:focus,
+.q-rework textarea:focus,
 .msg-form textarea:focus,
 .num-row input:focus {
   outline: 0;
@@ -1765,4 +1767,236 @@ details.blk[open] {
 }
 .secret-bad > .i {
   color: var(--danger);
+}
+
+/* ── rework: ask the agent to change a question (or the whole set) before answering ── */
+.q-rework {
+  display: grid;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--grad-soft, var(--accent-soft));
+}
+.q-rework .rw-kinds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.q-rework textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 2.6em;
+}
+.q-rework .rw-acts {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.q-rework .rw-acts .saved {
+  margin-right: auto;
+}
+.q-rw-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  font-size: var(--text-sm);
+  background: var(--warn-soft);
+}
+.q-rw-note > span {
+  flex: 1;
+  min-width: 18ch;
+}
+.q-rw-note > .i {
+  color: var(--warn);
+  margin-top: 2px;
+}
+.q-rw-note.done {
+  background: var(--accent-soft);
+}
+.q-rw-note.done > .i {
+  color: var(--accent);
+}
+.q-card.reworking .q-input {
+  opacity: 0.55;
+}
+.rw-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  font-size: var(--text-sm);
+}
+.whole-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+/* ── what you chose, said plainly: the header names it, the chosen button fills with its colour ── */
+.q-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 3px 10px 3px 8px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: var(--weight-semibold, 600);
+  line-height: 18px;
+  border: 1px solid transparent;
+}
+.q-state > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.q-state.st-answered {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.q-state.st-delegated,
+.q-state.st-reworked {
+  background: var(--grad);
+  color: #fff;
+}
+.q-state.st-later,
+.q-state.st-rework {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: color-mix(in oklch, var(--warn) 35%, transparent);
+}
+.q-state.st-skipped {
+  background: var(--surface-2);
+  color: var(--text-dim);
+  border-color: var(--border-strong);
+}
+
+/* the card's edge says it too */
+.q-card.st-delegated,
+.q-card.st-reworked {
+  box-shadow: inset 4px 0 0 var(--accent), 0 1px 2px var(--shadow-color);
+}
+.q-card.st-later,
+.q-card.st-rework {
+  box-shadow: inset 4px 0 0 var(--warn), 0 1px 2px var(--shadow-color);
+}
+.q-card.st-skipped {
+  box-shadow: inset 4px 0 0 var(--border-strong), 0 1px 2px var(--shadow-color);
+}
+/* you chose something instead of an answer: the answer is out of play */
+.q-card.st-skipped .q-input,
+.q-card.st-later .q-input,
+.q-card.st-delegated .q-input {
+  opacity: 0.6;
+}
+.q-card.rw-open .q-input {
+  opacity: 0.4;
+  pointer-events: none;
+  filter: grayscale(0.6);
+}
+.rw-replaces {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: auto;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+
+/* You decide / Later / Skip: the chosen one fills */
+.seg-btn.on[data-act='delegated'] {
+  background: var(--grad);
+  color: #fff;
+  box-shadow: 0 2px 8px color-mix(in oklch, var(--accent) 35%, transparent);
+}
+.seg-btn.on[data-act='later'] {
+  background: var(--warn);
+  color: #fff;
+}
+.seg-btn.on[data-act='rework'] {
+  background: var(--warn);
+  color: #fff;
+}
+.seg-btn.on[data-act='skipped'] {
+  background: var(--text-dim);
+  color: var(--surface);
+}
+.seg-btn.on .i {
+  animation: pop 260ms var(--ease) both;
+}
+
+/* rework choices: chips that fill when picked */
+.q-rework .rw-kinds .seg-btn {
+  height: 34px;
+  padding: 0 12px;
+  border: 1.5px solid color-mix(in oklch, var(--border-strong) 80%, transparent);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+}
+.q-rework .rw-kinds .seg-btn .i {
+  color: var(--accent);
+}
+.q-rework .rw-kinds .seg-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+.q-rework .rw-kinds .seg-btn.on {
+  border-color: transparent;
+  background: var(--grad);
+  color: #fff;
+  box-shadow: 0 2px 8px color-mix(in oklch, var(--accent) 35%, transparent);
+}
+.q-rework .rw-kinds .seg-btn.on .i {
+  color: #fff;
+}
+
+/* yes / no: two big buttons, green and red when picked */
+.opts.yesno .opt {
+  justify-content: center;
+  align-items: center;
+  min-height: 60px;
+  font-size: var(--text-lg, 18px);
+  font-weight: var(--weight-semibold, 600);
+}
+.opts.yesno .opt-main {
+  flex: 0 1 auto;
+}
+.opts.yesno .opt[data-o='yes'].on {
+  border-color: var(--ok);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+.opts.yesno .opt[data-o='yes'].on .tick {
+  background: var(--ok);
+  border-color: var(--ok);
+}
+.opts.yesno .opt[data-o='no'].on {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.opts.yesno .opt[data-o='no'].on .tick {
+  background: var(--danger);
+  border-color: var(--danger);
+}
+.q-state.st-answered.st-no {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+/* Rework open, not sent yet: looks pressed but not chosen */
+.seg-btn.open:not(.on) {
+  background: var(--surface);
+  color: var(--accent);
+  box-shadow: 0 1px 3px var(--shadow-color);
 }

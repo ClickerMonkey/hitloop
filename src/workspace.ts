@@ -331,7 +331,7 @@ export class Workspace {
     const git = await this.git();
     if (!git) return json(res, 404, { error: 'Not a git repository' });
     const rel = q('p');
-    if (p !== '/api/git/status' && p !== '/api/git/history' && p !== '/api/git/compare' && inside(this.scope, rel) === undefined) return json(res, 404, { error: 'not found' });
+    if (p !== '/api/git/status' && p !== '/api/git/history' && p !== '/api/git/compare' && p !== '/api/git/watch' && inside(this.scope, rel) === undefined) return json(res, 404, { error: 'not found' });
     switch (p) {
       case '/api/git/status':
         this.touch();
@@ -354,6 +354,23 @@ export class Workspace {
       case '/api/git/log': {
         const all = await git.log(rel, 31, Math.max(0, Number(q('skip')) || 0));
         return json(res, 200, { commits: all.slice(0, 30), more: all.length > 30 });
+      }
+      case '/api/git/watch': {
+        // the Watch page: every uncommitted change with when it last changed on disk, newest first, so it reads as
+        // the stream of what an agent did (a deleted file: when its folder last changed)
+        this.touch();
+        const st = await this.gitStatus();
+        const when = (rel: string): number => {
+          for (let p = rel; ; p = path.posix.dirname(p)) {
+            try {
+              return fs.statSync(path.join(this.root, p === '.' ? '' : p)).mtimeMs;
+            } catch {
+              if (p === '.' || p === '') return Date.now();
+            }
+          }
+        };
+        const changes = st.changes.map((c) => ({ ...c, mtime: Math.round(when(c.path)) })).sort((a, b) => b.mtime - a.mtime);
+        return json(res, 200, { branch: st.branch, head: st.head ?? '', changes });
       }
       case '/api/git/compare': {
         // everything this branch changed against the base branch (main): its commits and every file, committed or not
@@ -487,7 +504,7 @@ export class Workspace {
         return json(res, 200, { taken, answers: qs.answers(setId), summary: qs.summary(setId) });
       }
       case '/message':
-        return json(res, 200, { message: qs.message(setId, qid, 'owner', str(b['body']), str(b['quote'])) });
+        return json(res, 200, { message: qs.message(setId, qid, 'owner', str(b['body']), str(b['quote']), str(b['rework'])) });
       case '/close': {
         // the human dismisses a set (it stops waiting for them) or brings it back
         if (typeof b['closed'] !== 'boolean') return json(res, 400, { error: '{ closed: true | false }' });
@@ -623,6 +640,7 @@ export class Workspace {
 function answerInput(b: Record<string, unknown>): AnswerInput {
   const out: AnswerInput = {};
   if (typeof b['status'] === 'string') out.status = b['status'] as AnswerInput['status'];
+  if (typeof b['rework'] === 'string') out.rework = b['rework'];
   if (Array.isArray(b['picked'])) out.picked = b['picked'].map(String);
   if (typeof b['other'] === 'string') out.other = b['other'];
   if (typeof b['text'] === 'string') out.text = b['text'];

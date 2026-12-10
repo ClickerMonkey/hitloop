@@ -313,7 +313,7 @@ export class Notifier {
       const af = p.questions.answers(id);
       const vis = visibility(l.set, af.answers);
       const fresh = eventOn(cfg, 'questions') ? allQuestions(l.set).filter((q) => pend.fresh.has(q.id) && vis.question(q.id)) : [];
-      const blocking = fresh.filter((q) => q.priority === 'blocking' && !isDone(af.answers[q.id])).length;
+      const blocking = fresh.filter((q) => q.priority === 'blocking' && !isDone(af.answers[q.id], q)).length;
       if (!fresh.length && !extras.length) return undefined;
       const first = fresh[0];
       return {
