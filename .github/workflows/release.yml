@@ -50,6 +50,8 @@ jobs:
         run: npm ci
       - if: steps.version.outputs.new == 'true'
         run: npm test
+      - name: No raw NUL bytes (source and built output)
+        run: node scripts/check-nul.mjs --built
       - if: steps.version.outputs.new == 'true'
         run: npm pack --dry-run
       - if: steps.version.outputs.new == 'true' && !inputs.dry_run

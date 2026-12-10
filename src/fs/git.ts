@@ -406,7 +406,7 @@ export class Git {
     args.push('-e', q);
     try {
       const out = await run(this.root, args, [0, 1]);
-      return new Set(out.split(' ').filter(Boolean));
+      return new Set(out.split('\u0000').filter(Boolean));
     } catch {
       return undefined;
     }
